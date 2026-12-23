@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Documentation",
+  "description": "Technical documentation. Everything except `title` is optional.",
+  "type": "object",
+  "required": ["title"],
+  "additionalProperties": false,
+  "properties": {
+    "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "subtitle": { "type": "string", "maxLength": 200 },
+    "product": { "type": "string", "maxLength": 80, "description": "Product or project name, above the title." },
+    "version": { "type": "string", "maxLength": 40, "description": "Document or product version, e.g. \"2.4\"." },
+    "status": { "type": "string", "maxLength": 40, "description": "e.g. \"Draft\", \"Released\"." },
+    "authors": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "maxItems": 10 },
+    "date": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "YYYY-MM-DD. Defaults to today." },
+    "organisation": { "type": "string", "maxLength": 120, "description": "Shown on the title page and in the footer." },
+    "contents": { "type": "boolean", "default": true }
+  }
+}

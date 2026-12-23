@@ -1,0 +1,61 @@
+# Business letter: letterhead, window-envelope address block, date and reference,
+# subject, body, closing and signatory. A neutral example of a wrapper template.
+
+name = "letter"
+kind = "wrapper"
+version = "1.0.0"
+description = """
+Business letter — letterhead with the sender's address, a recipient block placed \
+for a window envelope, date and optional reference, subject, the body as Typst \
+markup, closing and signatory. IBM Plex Sans, A4 or US Letter."""
+entrypoint = "letter.typ"
+wrapper_fn = "letter"
+
+[args.sender]
+arg = "sender"
+type = "str"
+
+[args.sender_address]
+arg = "sender-address"
+type = "strings"
+
+[args.sender_contact]
+arg = "sender-contact"
+type = "strings"
+
+[args.recipient]
+arg = "recipient"
+type = "strings"
+
+[args.date]
+arg = "date"
+type = "date"
+
+[args.place]
+arg = "place-name"
+type = "str"
+
+[args.reference]
+arg = "reference"
+type = "str"
+
+[args.subject]
+arg = "subject"
+type = "str"
+
+[args.closing]
+arg = "closing"
+type = "str"
+
+[args.signatory]
+arg = "signatory"
+type = "str"
+
+[args.signatory_role]
+arg = "signatory-role"
+type = "str"
+
+# "a4" | "us-letter". The schema allows only these two.
+[args.paper]
+arg = "paper"
+type = "str"

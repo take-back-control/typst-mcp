@@ -1,0 +1,13 @@
+{
+  "sender": "Riverbank Studio",
+  "sender_address": ["12 Harbour Lane", "Riverside 4021"],
+  "sender_contact": ["+1 555 0100", "hello@example.com", "www.example.com"],
+  "recipient": ["Ms Alex Morgan", "Morgan & Partners", "88 Market Street", "Lakeside 3105"],
+  "date": "2026-10-24",
+  "place": "Riverside",
+  "reference": "RS-2026-118",
+  "subject": "Proposal for the archive digitisation project",
+  "closing": "Kind regards",
+  "signatory": "Sam Taylor",
+  "signatory_role": "Project Lead, Riverbank Studio"
+}

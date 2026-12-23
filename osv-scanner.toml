@@ -1,0 +1,38 @@
+# osv-scanner reads this file from the lockfile's directory. It reports every
+# unmaintained crate in Cargo.lock; deny.toml reports only direct dependencies.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0194"
+reason = "quick-xml 0.38 via typst -> hayagriva; needs a typst release with quick-xml >= 0.41"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0195"
+reason = "quick-xml 0.38 via typst -> hayagriva; needs a typst release with quick-xml >= 0.41"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono is unmaintained, no patched version"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0320"
+reason = "yaml-rust is unmaintained; via typst -> syntect"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste is unmaintained; build-time macro via typst -> hayagriva"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0449"
+reason = "unsafe-libyaml is unmaintained; via typst -> serde_yaml"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0141"
+reason = "bincode is unmaintained; via typst -> syntect"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "ttf-parser is unmaintained; via typst"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0206"
+reason = "rustybuzz is unmaintained; via typst"

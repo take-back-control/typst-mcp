@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Letter",
+  "description": "A business letter. `sender` and `recipient` are required; everything else is optional.",
+  "type": "object",
+  "required": ["sender", "recipient"],
+  "additionalProperties": false,
+  "properties": {
+    "sender": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Sender's name or organisation, shown in the letterhead." },
+    "sender_address": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 120 },
+      "maxItems": 6,
+      "description": "Sender's address lines, under the letterhead and as the return line above the recipient."
+    },
+    "sender_contact": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 120 },
+      "maxItems": 5,
+      "description": "Contact details for the first page's footer, e.g. phone, email, website."
+    },
+    "recipient": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 120 },
+      "minItems": 1,
+      "maxItems": 7,
+      "description": "Recipient address lines, placed for a window envelope."
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Letter date as YYYY-MM-DD. Defaults to today."
+    },
+    "place": { "type": "string", "maxLength": 80, "description": "Place written before the date, e.g. \"Singapore\"." },
+    "reference": { "type": "string", "maxLength": 80, "description": "Your or our reference, shown left of the date." },
+    "subject": { "type": "string", "maxLength": 200, "description": "Subject line, set in bold above the body." },
+    "closing": { "type": "string", "maxLength": 80, "default": "Kind regards" },
+    "signatory": { "type": "string", "maxLength": 120, "description": "Name under the closing." },
+    "signatory_role": { "type": "string", "maxLength": 120, "description": "Role under the signatory's name." },
+    "paper": { "enum": ["a4", "us-letter"], "default": "a4" }
+  }
+}

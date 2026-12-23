@@ -1,0 +1,67 @@
+# Invoice rendered from data alone: line items, tax grouped by rate, totals in exact
+# decimal arithmetic. A neutral example of a data template — it takes no body.
+#
+# `items` is not an argument: the template reads it from data.json, which the
+# service mounts beside every template, and the schema below validates it.
+
+name = "invoice"
+kind = "data"
+version = "1.0.0"
+description = """
+Invoice — seller and buyer blocks, number and dates, line items with quantity, \
+unit price and tax rate, tax grouped by rate, total due, payment details and \
+notes. Rendered from data alone; amounts use exact decimal arithmetic."""
+entrypoint = "invoice.typ"
+wrapper_fn = "invoice"
+
+[args.number]
+arg = "number"
+type = "str"
+
+[args.issue_date]
+arg = "issue-date"
+type = "date"
+
+[args.due_date]
+arg = "due-date"
+type = "date"
+
+[args.currency]
+arg = "currency"
+type = "str"
+
+[args.seller]
+arg = "seller"
+type = "str"
+
+[args.seller_address]
+arg = "seller-address"
+type = "strings"
+
+[args.seller_details]
+arg = "seller-details"
+type = "strings"
+
+[args.buyer]
+arg = "buyer"
+type = "str"
+
+[args.buyer_address]
+arg = "buyer-address"
+type = "strings"
+
+[args.buyer_reference]
+arg = "buyer-reference"
+type = "str"
+
+[args.tax_rate]
+arg = "tax-rate"
+type = "float"
+
+[args.payment]
+arg = "payment"
+type = "strings"
+
+[args.notes]
+arg = "notes"
+type = "str"

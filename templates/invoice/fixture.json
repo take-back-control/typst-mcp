@@ -1,0 +1,22 @@
+{
+  "number": "INV-2026-0042",
+  "issue_date": "2026-10-24",
+  "due_date": "2026-11-23",
+  "currency": "EUR",
+  "seller": "Riverbank Studio",
+  "seller_address": ["12 Harbour Lane", "Riverside 4021"],
+  "seller_details": ["VAT ID XX000000000", "accounts@example.com"],
+  "buyer": "Morgan & Partners",
+  "buyer_address": ["88 Market Street", "Lakeside 3105"],
+  "buyer_reference": "PO-7781",
+  "tax_rate": 19,
+  "items": [
+    { "description": "Archive survey", "detail": "Condition report and naming scheme", "quantity": 1, "unit_price": 2400 },
+    { "description": "On-site scanning", "detail": "Batches 1–4", "quantity": 37.5, "unit": "h", "unit_price": 85 },
+    { "description": "Archival storage boxes", "quantity": 120, "unit": "pcs", "unit_price": 4.35, "tax_rate": 7 },
+    { "description": "Travel", "quantity": 1, "unit_price": 0.1 },
+    { "description": "Travel adjustment", "quantity": 1, "unit_price": 0.2 }
+  ],
+  "payment": ["Bank: Example Bank", "IBAN: XX00 0000 0000 0000 0000 00", "Please quote INV-2026-0042"],
+  "notes": "Payable within 30 days. Thank you for your business."
+}

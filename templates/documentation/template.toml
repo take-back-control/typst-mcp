@@ -1,0 +1,48 @@
+# Technical documentation: title page, contents, numbered sections, code blocks,
+# callouts and tables. A neutral example of a wrapper template.
+
+name = "documentation"
+kind = "wrapper"
+version = "1.0.0"
+description = """
+Technical documentation — title page with product, version, status, date and \
+authors; contents; decimal-numbered sections; running heads; IBM Plex Mono code \
+blocks; note, tip and warning callouts; ruled tables. IBM Plex Serif and Sans."""
+entrypoint = "documentation.typ"
+wrapper_fn = "documentation"
+
+[args.title]
+arg = "title"
+type = "str"
+
+[args.subtitle]
+arg = "subtitle"
+type = "str"
+
+[args.product]
+arg = "product"
+type = "str"
+
+[args.version]
+arg = "version"
+type = "str"
+
+[args.status]
+arg = "status"
+type = "str"
+
+[args.authors]
+arg = "authors"
+type = "strings"
+
+[args.date]
+arg = "date"
+type = "date"
+
+[args.organisation]
+arg = "organisation"
+type = "str"
+
+[args.contents]
+arg = "contents"
+type = "bool"

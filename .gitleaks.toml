@@ -1,0 +1,16 @@
+# gitleaks configuration for ci.yml's "Secret scan": the default rules, plus
+# allowlists for a test-only signing key and the README's example keys.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Inert test fixtures: a test-only signing key used by tests/mcp.rs"
+paths = [
+  '''(^|/)tests/fixtures/test-signing-key\.pem$''',
+]
+
+[[allowlists]]
+description = "Example keys in the README"
+regexTarget = "line"
+regexes = ['''0123456789abcdef0123456789abcdef''']

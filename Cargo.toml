@@ -1,0 +1,114 @@
+[package]
+name = "typst-mcp"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.93"
+license = "MIT"
+description = "MCP server and REST API that renders branded PDFs with Typst"
+repository = "https://github.com/take-back-control/typst-mcp"
+homepage = "https://github.com/take-back-control/typst-mcp"
+
+[dependencies]
+# Only to size the global pool typst uses; keep in step with typst's own rayon.
+rayon = "1.12"
+# --- Typst, all pinned in lockstep. `cargo tree -p comemo` after
+#     any bump: it must match the version typst resolves to.
+typst = "0.15.1"
+typst-library = "0.15.1"
+# `PagedDocument` / `Page` live here, not in `typst` — `typst::compile::<T>` is
+# generic over `Output` and typst-layout is what implements it.
+typst-layout = "0.15.1"
+typst-pdf = "0.15.1"
+typst-render = "0.15.1"
+typst-kit = { version = "0.15.1", default-features = false, features = [
+    "embedded-fonts",
+    "scan-fonts",
+] }
+comemo = "0.5"
+
+# --- async runtime, for the parent side of the worker protocol ---
+tokio = { version = "1.41", features = [
+    "macros",
+    "rt-multi-thread",
+    "process",
+    "io-util",
+    "sync",
+    "time",
+    "signal",
+    "net",
+    "fs",
+] }
+
+# --- serde ---
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+base64 = "0.22"
+
+# --- per-compile address-space cap, imposed by the worker on itself ---
+rlimit = "0.10"
+
+# --- MCP ---
+# The protocol version is set explicitly to V_2026_07_28 in src/mcp.rs. rmcp 3.9's LATEST is that same
+# revision; the explicit pin keeps a later bump from changing what is negotiated.
+rmcp = { version = "3.9", features = [
+    "server",
+    "macros",
+    "schemars",
+    "transport-streamable-http-server",
+    "transport-streamable-http-server-session",
+] }
+futures = "0.3"
+
+# --- HTTP server ---
+axum = "0.8"
+tower-http = { version = "0.6", features = ["trace"] }
+http = "1"
+
+# --- logging ---
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tracing-opentelemetry = { version = "0.33", default-features = false }
+opentelemetry = { version = "0.32", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.32", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.32", default-features = false, features = [
+    "grpc-tonic",
+    "trace",
+] }
+
+# --- OIDC token validation (Entra) ---
+# rustls only: no OpenSSL in the image, and nothing to keep patched.
+# aws_lc_rs: the other backend, rust_crypto, pulls in `rsa`, which has an unfixed
+# timing advisory (RUSTSEC-2023-0071).
+jsonwebtoken = { version = "10.3", features = ["aws_lc_rs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# --- identity, signed URLs, ids ---
+# sha2/hmac for tenant derivation and URL signatures; subtle for constant-time
+# comparison (a naive == on a secret is a timing oracle); zeroize so a key does not
+# linger in freed memory.
+sha2 = "0.10"
+hmac = "0.12"
+subtle = "2.6"
+hex = "0.4"
+zeroize = { version = "1", features = ["zeroize_derive"] }
+ulid = "1"
+url = "2.5"
+
+# --- template manifests + data validation ---
+toml = "1.1"
+jsonschema = { version = "0.49", default-features = false }
+tar = "0.4"
+flate2 = "1"
+
+# --- errors ---
+anyhow = "1.0"
+thiserror = "2.0"
+tempfile = "3"
+
+[dev-dependencies]
+tower = "0.5"
+
+[profile.release]
+panic = "abort"
+strip = true
+lto = "thin"
