@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::bundle::{Bundle, BundleError, BundleFile, FileContent, MAX_FILES};
+use crate::bundle::{Bundle, BundleError, BundleFile, MAX_FILES};
 use crate::config::Config;
 use crate::diagnostics::Diagnostic;
 use crate::error::ApiError;
@@ -20,9 +20,13 @@ use crate::metrics::Metrics;
 use crate::principal::TenantId;
 use crate::protocol::{JobLimits, JobResult};
 use crate::signing::Signer;
-use crate::spawn::{CompileService, SpawnError};
+use crate::spawn::{CompileService, CompileSlot, SpawnError};
 use crate::store::{Entry, Kind, Meta, Store, StoreError};
-use crate::templates::{Catalog, STORED_ARCHIVE, SourceMap, Template, TemplateError, TemplateKind};
+use crate::templates::{
+    Catalog, STORED_ARCHIVE, SourceMap, Summary, Template, TemplateError, TemplateKind,
+    uploaded_file,
+};
+use crate::worker::cpu_seconds;
 
 /// Filename of the rendered document within its store entry.
 pub const DOCUMENT_NAME: &str = PDF_NAME;
@@ -125,6 +129,8 @@ pub enum RenderError {
     OverridesWithoutTemplate,
     #[error("duplicate asset id {0:?}")]
     DuplicateAsset(String),
+    #[error("`ttl_seconds` must be at least 1")]
+    ZeroLinkTtl,
     #[error(transparent)]
     Template(#[from] TemplateError),
     #[error(transparent)]
@@ -210,8 +216,10 @@ impl RenderService {
             .map_or("source", |name| self.templates.label(tenant, name));
         let observation = self.metrics.start_compile(label);
         let result = async {
+            // First the slot, so that waiting requests hold no stored files.
+            let slot = self.compiler.slot().await?;
             let (bundle, source_map) = self.assemble(tenant, request)?;
-            self.compile_bundle(bundle, source_map, self.job_limits(request))
+            self.compile_bundle(&slot, bundle, source_map, self.job_limits(request))
                 .await
         }
         .await;
@@ -224,6 +232,7 @@ impl RenderService {
 
     async fn compile_bundle(
         &self,
+        slot: &CompileSlot,
         bundle: Bundle,
         source_map: SourceMap,
         limits: JobLimits,
@@ -236,7 +245,7 @@ impl RenderService {
         )
         .map_err(RenderError::Workspace)?;
 
-        let result = self.compiler.compile(&prepared).await?;
+        let result = self.compiler.run(slot, &prepared).await?;
         match result {
             JobResult::Failed {
                 message,
@@ -316,16 +325,25 @@ impl RenderService {
     }
 
     /// This tenant's live ephemeral templates. One that no longer loads is skipped.
-    pub fn ephemeral_templates(&self, tenant: &TenantId) -> Vec<(Entry, Template)> {
+    pub fn ephemeral_templates(&self, tenant: &TenantId) -> Vec<(Entry, Summary)> {
         self.store
             .list(tenant, Kind::Template)
             .into_iter()
-            .filter_map(|entry| match self.template(tenant, &entry.id) {
-                Ok(template) => Some((entry, template)),
-                Err(error) => {
-                    let code = ApiError::from(error).envelope().error;
-                    tracing::warn!(template = %entry.id, ?code, "skipped an uploaded template");
-                    None
+            .filter_map(|mut entry| {
+                let stored = entry
+                    .template
+                    .take()
+                    .filter(|_| self.store.has_file(tenant, &entry, STORED_ARCHIVE));
+                if let Some(summary) = stored {
+                    return Some((entry, summary));
+                }
+                match self.template(tenant, &entry.id) {
+                    Ok(template) => Some((entry, template.summary())),
+                    Err(error) => {
+                        let code = ApiError::from(error).envelope().error;
+                        tracing::warn!(template = %entry.id, ?code, "skipped an uploaded template");
+                        None
+                    }
                 }
             })
             .collect()
@@ -349,13 +367,17 @@ impl RenderService {
     }
 
     /// Validate, fixture-compile and atomically persist an ephemeral template.
+    ///
+    /// `load` runs once a compile slot is free: a small archive can unpack to a full
+    /// bundle, and waiting uploads must not hold that.
     pub async fn upload_template(
         &self,
         tenant: &TenantId,
         requested_name: Option<&str>,
-        files: Vec<BundleFile>,
+        load: impl FnOnce() -> Result<Template, TemplateError>,
     ) -> Result<UploadedTemplate, RenderError> {
-        let template = Template::from_source_files(files, self.config.max_bundle_bytes)?;
+        let slot = self.compiler.slot().await?;
+        let template = load()?;
         if let Some(requested) = requested_name
             && requested != template.name()
         {
@@ -366,6 +388,8 @@ impl RenderService {
             .into());
         }
 
+        let summary = template.summary();
+        summary.check_size()?;
         let mut warnings = Vec::new();
         let assembled = if template.example().is_some() || template.example_body().is_some() {
             let data = template
@@ -373,7 +397,7 @@ impl RenderService {
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({}));
             let body = match template.manifest.kind {
-                TemplateKind::Wrapper => template.example_body(),
+                TemplateKind::Wrapper => Some(template.example_body().unwrap_or_default()),
                 TemplateKind::Data => None,
             };
             Some(template.assemble(&data, body, Vec::new(), self.config.max_bundle_bytes)?)
@@ -381,17 +405,14 @@ impl RenderService {
             template.schema_check(self.config.max_bundle_bytes)?
         };
         if let Some(assembled) = assembled {
-            let limits = JobLimits {
-                max_bundle_bytes: self.config.max_bundle_bytes,
-                max_pages: self.config.max_pages,
-                preview_pages: Vec::new(),
-                preview_scale_millis: 1000,
-                preview_max_px: self.config.preview_max_px,
-                memory_bytes: self.config.worker_memory_bytes,
-            };
             let observation = self.metrics.start_compile("template_validation");
             let compiled = self
-                .compile_bundle(assembled.bundle, assembled.source_map, limits)
+                .compile_bundle(
+                    &slot,
+                    assembled.bundle,
+                    assembled.source_map,
+                    self.limits(Vec::new()),
+                )
                 .await;
             let summary = compiled
                 .as_ref()
@@ -407,7 +428,10 @@ impl RenderService {
             Kind::Template,
             STORED_ARCHIVE,
             &archive,
-            Meta::new(STORED_ARCHIVE, "application/x-tar"),
+            Meta {
+                template: Some(summary),
+                ..Meta::new(STORED_ARCHIVE, "application/x-tar")
+            },
         )?;
         self.metrics.upload("template");
         Ok(UploadedTemplate {
@@ -541,10 +565,7 @@ impl RenderService {
             .map(|(id, entry)| {
                 let name = entry.filename.unwrap_or_else(|| id.clone());
                 let bytes = self.store.get(tenant, Kind::Asset, id, &name)?;
-                Ok(BundleFile {
-                    path: name,
-                    content: FileContent::Binary(bytes),
-                })
+                Ok(uploaded_file(name, bytes))
             })
             .collect()
     }
@@ -553,6 +574,10 @@ impl RenderService {
         let mut preview_pages = request.preview_pages.clone().unwrap_or_else(|| vec![1]);
         let mut seen = HashSet::new();
         preview_pages.retain(|page| seen.insert(*page));
+        self.limits(preview_pages)
+    }
+
+    fn limits(&self, preview_pages: Vec<usize>) -> JobLimits {
         JobLimits {
             max_bundle_bytes: self.config.max_bundle_bytes,
             max_pages: self.config.max_pages,
@@ -560,6 +585,7 @@ impl RenderService {
             preview_scale_millis: 1000,
             preview_max_px: self.config.preview_max_px,
             memory_bytes: self.config.worker_memory_bytes,
+            cpu_seconds: cpu_seconds(self.config.compile_timeout),
         }
     }
 
@@ -599,12 +625,17 @@ impl RenderService {
         job_id: &str,
         ttl_seconds: Option<u64>,
     ) -> Result<(String, u64), RenderError> {
+        if ttl_seconds == Some(0) {
+            return Err(RenderError::ZeroLinkTtl);
+        }
         // Confirms the job exists and belongs to this tenant before minting anything.
         let entry = self.store.entry(tenant, Kind::Output, job_id)?;
         let ttl = ttl_seconds
             .unwrap_or_else(|| self.config.signed_url_ttl.as_secs())
             .min(self.config.signed_url_ttl.as_secs());
-        let (signature, expires_at) = self.signer.sign_for(tenant, &entry.id, ttl);
+        let (signature, expires_at) =
+            self.signer
+                .sign_for(tenant, &entry.id, ttl, entry.expires_at);
         let url = self.config.url(&format!(
             "files/{tenant}/{}/{DOCUMENT_NAME}?exp={expires_at}&sig={signature}",
             entry.id

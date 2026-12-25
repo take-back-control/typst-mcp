@@ -30,6 +30,7 @@ use crate::config::Config;
 use crate::error::ApiError;
 use crate::principal::TenantId;
 use crate::render::{InputFile, RenderRequest, RenderService};
+use crate::templates::Template;
 
 /// The protocol revision this server speaks.
 ///
@@ -133,7 +134,8 @@ pub struct FontArgs {
 pub struct LinkArgs {
     /// A `job_id` from a previous render.
     pub job_id: String,
-    /// How long the link should stay valid. Clamped to the server's maximum.
+    /// How long the link should stay valid, at least 1. Clamped to the server's maximum
+    /// and to the document's own lifetime.
     #[serde(default)]
     pub ttl_seconds: Option<u64>,
 }
@@ -322,8 +324,20 @@ impl TypstMcp {
 
     #[tool(
         description = "Create a tenant-scoped ephemeral template from text files. Include \
-                       template.toml and the Typst sources. A supplied fixture is compiled \
-                       before the draft is stored.",
+                       the Typst sources and a template.toml such as:\n\n\
+                       name = \"memo\"\n\
+                       kind = \"wrapper\"\n\
+                       entrypoint = \"memo.typ\"\n\
+                       wrapper_fn = \"memo\"\n\
+                       [args.title]\n\
+                       arg = \"title\"\n\
+                       type = \"str\"\n\n\
+                       with memo.typ: #let memo(title: none, body) = { heading(title); body }\n\n\
+                       A `wrapper` function takes the caller's `body` last; for kind `data` it \
+                       takes only the args. An arg's type is str, int, float, bool, date, \
+                       strings or ident. Optional files: schema.json (JSON Schema for `data`), \
+                       fixture.json (example `data`) and fixture.body.typ (example `body`). A \
+                       supplied fixture is compiled before the draft is stored.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -348,7 +362,9 @@ impl TypstMcp {
             .collect();
         match self
             .render
-            .upload_template(&tenant, Some(&args.name), files)
+            .upload_template(&tenant, Some(&args.name), || {
+                Template::from_source_files(files, self.config.max_bundle_bytes)
+            })
             .await
         {
             Ok(uploaded) => {

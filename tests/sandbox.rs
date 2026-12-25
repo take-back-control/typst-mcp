@@ -148,6 +148,16 @@ async fn a_runaway_compile_is_killed_and_the_service_survives() {
 }
 
 #[tokio::test]
+async fn a_worker_ends_itself_when_nobody_enforces_the_deadline() {
+    let _guard = exclusive().await;
+    let service = service(Duration::from_secs(60));
+    let mut runaway = job(RUNAWAY);
+    runaway.limits_mut().cpu_seconds = 1;
+    let err = service.compile(&runaway).await.expect_err("must be killed");
+    assert!(matches!(err, SpawnError::Died { .. }), "got {err:?}");
+}
+
+#[tokio::test]
 async fn deeply_recursive_documents_are_contained() {
     let _guard = exclusive().await;
     // Stack exhaustion rather than an infinite loop: a different way to die, and the

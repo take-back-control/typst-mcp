@@ -5,7 +5,8 @@
 
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::{KeyValue, global};
-use opentelemetry_otlp::WithExportConfig;
+use opentelemetry_otlp::tonic_types::transport::ClientTlsConfig;
+use opentelemetry_otlp::{SpanExporter, WithExportConfig, WithTonicConfig};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::{SdkTracer, SdkTracerProvider};
 
@@ -26,10 +27,7 @@ impl Telemetry {
             .ok()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| "typst-mcp".to_owned());
-        let exporter = opentelemetry_otlp::SpanExporter::builder()
-            .with_tonic()
-            .with_endpoint(endpoint)
-            .build()?;
+        let exporter = exporter(&endpoint)?;
         let resource = Resource::builder()
             .with_service_name(service_name.clone())
             .with_attributes([
@@ -51,6 +49,17 @@ impl Telemetry {
     }
 }
 
+fn exporter(endpoint: &str) -> anyhow::Result<SpanExporter> {
+    let builder = SpanExporter::builder().with_tonic().with_endpoint(endpoint);
+    // The exporter's own default for https trusts no certificate at all.
+    let builder = if url::Url::parse(endpoint).is_ok_and(|url| url.scheme() == "https") {
+        builder.with_tls_config(ClientTlsConfig::new().with_enabled_roots())
+    } else {
+        builder
+    };
+    Ok(builder.build()?)
+}
+
 impl Drop for Telemetry {
     fn drop(&mut self) {
         if let Err(error) = self.provider.shutdown() {
@@ -61,6 +70,16 @@ impl Drop for Telemetry {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn http_and_https_collectors_are_accepted() {
+        for endpoint in [
+            "http://collector:4317",
+            "https://collector.example.com:4317",
+        ] {
+            super::exporter(endpoint).expect(endpoint);
+        }
+    }
+
     #[test]
     fn the_default_service_name_is_content_free() {
         // Keep the default a static operational identifier. In particular, never derive

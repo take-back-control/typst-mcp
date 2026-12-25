@@ -147,13 +147,22 @@ impl TestServer {
         request.send().await.expect("request")
     }
 
-    fn remove_stored_file(&self, path: &str) {
-        let tenant_dir = std::fs::read_dir(self._data.path())
+    fn stored_file(&self, path: &str) -> PathBuf {
+        std::fs::read_dir(self._data.path())
             .expect("read data dir")
             .filter_map(Result::ok)
             .find(|entry| entry.file_name().to_string_lossy().starts_with("t_"))
-            .expect("tenant dir");
-        std::fs::remove_file(tenant_dir.path().join(path)).expect("remove stored file");
+            .expect("tenant dir")
+            .path()
+            .join(path)
+    }
+
+    fn remove_stored_file(&self, path: &str) {
+        std::fs::remove_file(self.stored_file(path)).expect("remove stored file");
+    }
+
+    fn overwrite_stored_file(&self, path: &str, bytes: &[u8]) {
+        std::fs::write(self.stored_file(path), bytes).expect("overwrite stored file");
     }
 
     async fn store_bytes(&self) -> u64 {
@@ -678,6 +687,93 @@ async fn an_unreadable_uploaded_template_does_not_break_the_list() {
 }
 
 #[tokio::test]
+async fn listing_templates_does_not_read_their_files() {
+    let server = TestServer::start().await;
+    let uploaded: serde_json::Value = server
+        .post_bytes(
+            "/api/v1/templates",
+            Some(ALICE),
+            "application/x-tar",
+            draft_template_archive(),
+        )
+        .await
+        .json()
+        .await
+        .expect("upload JSON");
+    let id = uploaded["id"].as_str().expect("template id");
+    server.overwrite_stored_file(&format!("tpl/{id}/template.tar"), b"not an archive");
+
+    let body: serde_json::Value = server
+        .get("/api/v1/templates", Some(ALICE))
+        .await
+        .json()
+        .await
+        .expect("json");
+    let listed = body["templates"]
+        .as_array()
+        .expect("array")
+        .iter()
+        .find(|t| t["id"] == id)
+        .expect("listed from its metadata");
+    assert_eq!(listed["name"], "draft");
+    assert_eq!(listed["template_kind"], "wrapper");
+    assert_eq!(listed["description"], "Ephemeral test");
+}
+
+#[tokio::test]
+async fn a_wrapper_with_a_data_fixture_needs_no_body_fixture() {
+    let server = TestServer::start().await;
+    let response = server
+        .post_bytes(
+            "/api/v1/templates",
+            Some(ALICE),
+            "application/x-tar",
+            archive(&[
+                (
+                    "template.toml",
+                    "name = \"d\"\nkind = \"wrapper\"\nentrypoint = \"d.typ\"\nwrapper_fn = \"d\"\n",
+                ),
+                ("d.typ", "#let d(body) = body\n"),
+                ("fixture.json", "{}\n"),
+            ]),
+        )
+        .await;
+    assert_eq!(response.status(), 201, "{:?}", response.text().await);
+}
+
+/// The files of the example in docs/templates.md: a `### `name`` heading, then a fence.
+fn documented_template() -> Vec<(&'static str, &'static str)> {
+    include_str!("../docs/templates.md")
+        .split("\n### `")
+        .skip(1)
+        .map(|section| {
+            let (name, rest) = section.split_once('`').expect("file name");
+            let (_, fenced) = rest.split_once("\n```").expect("fence");
+            let (_, text) = fenced.split_once('\n').expect("fence language");
+            (name, text.split_once("```").expect("closing fence").0)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_documented_template_uploads_and_renders() {
+    let server = TestServer::start().await;
+    let files = documented_template();
+    assert_eq!(files.len(), 5, "{files:?}");
+    let response = server
+        .post_bytes(
+            "/api/v1/templates",
+            Some(ALICE),
+            "application/x-tar",
+            archive(&files),
+        )
+        .await;
+    assert_eq!(response.status(), 201, "{:?}", response.text().await);
+    let uploaded: serde_json::Value = response.json().await.expect("json");
+    assert_eq!(uploaded["warnings"], serde_json::json!([]));
+}
+
+#[tokio::test]
 async fn template_expiry_and_quota_have_stable_statuses() {
     let expired = TestServer::start_with(&[("TEMPLATE_TTL", "0s")]).await;
     let response = expired
@@ -983,6 +1079,37 @@ async fn a_signed_link_works_without_any_header_and_expires() {
 }
 
 #[tokio::test]
+async fn a_link_never_outlives_its_document() {
+    let server = TestServer::start_with(&[("OUTPUT_TTL", "60s")]).await;
+    let rendered: serde_json::Value = server
+        .post_json(
+            "/api/v1/render",
+            Some(ALICE),
+            serde_json::json!({ "source": "= Short-lived" }),
+        )
+        .await
+        .json()
+        .await
+        .expect("json");
+    let link = |ttl: u64| {
+        server.post_json(
+            "/api/v1/links",
+            Some(ALICE),
+            serde_json::json!({ "job_id": rendered["job_id"], "ttl_seconds": ttl }),
+        )
+    };
+    let body: serde_json::Value = link(600).await.json().await.expect("json");
+    assert_eq!(body["expires_at"], rendered["expires_at"]);
+    let url = body["url"].as_str().expect("url");
+    assert_eq!(
+        server.client.get(url).send().await.expect("get").status(),
+        200
+    );
+
+    assert_eq!(link(0).await.status(), 400);
+}
+
+#[tokio::test]
 async fn a_broken_document_is_422_with_positioned_diagnostics() {
     // The diagnostics are the product here: the caller reads them and fixes the input.
     let server = TestServer::start().await;
@@ -1280,30 +1407,30 @@ async fn repeated_asset_ids_are_rejected_before_reading_asset_bytes() {
 #[tokio::test]
 async fn oversized_asset_metadata_is_rejected_before_reading_asset_bytes() {
     let server = TestServer::start_with(&[("MAX_BUNDLE_BYTES", "4")]).await;
-    let uploaded: serde_json::Value = server
-        .client
-        .post(server.url("/api/v1/assets?path=payload.bin"))
-        .bearer_auth(ALICE)
-        .body("eight123")
-        .send()
-        .await
-        .expect("upload")
-        .json()
-        .await
-        .expect("json");
-    let id = uploaded["id"].as_str().expect("id");
-
-    // As above, a bundle-size error instead of a store read error proves metadata was
-    // accumulated and checked before loading any content into the parent process.
-    server.remove_stored_file(&format!("assets/{id}/payload.bin"));
+    let mut ids = Vec::new();
+    for name in ["a.bin", "b.bin"] {
+        let uploaded: serde_json::Value = server
+            .post_bytes(
+                &format!("/api/v1/assets?path={name}"),
+                Some(ALICE),
+                "application/octet-stream",
+                b"123".to_vec(),
+            )
+            .await
+            .json()
+            .await
+            .expect("json");
+        let id = uploaded["id"].as_str().expect("id").to_owned();
+        // As above, a bundle-size error instead of a store read error proves metadata was
+        // accumulated and checked before loading any content into the parent process.
+        server.remove_stored_file(&format!("assets/{id}/{name}"));
+        ids.push(id);
+    }
     let response = server
         .post_json(
             "/api/v1/render",
             Some(ALICE),
-            serde_json::json!({
-                "source": "= Document",
-                "assets": [id],
-            }),
+            serde_json::json!({ "source": "= Document", "assets": ids }),
         )
         .await;
 
@@ -1316,6 +1443,50 @@ async fn oversized_asset_metadata_is_rejected_before_reading_asset_bytes() {
             .expect("message")
             .contains("limit is 4")
     );
+}
+
+#[tokio::test]
+async fn an_asset_no_render_could_use_is_refused_at_upload() {
+    let server = TestServer::start_with(&[("MAX_BUNDLE_BYTES", "4")]).await;
+    let response = server
+        .post_bytes(
+            "/api/v1/assets?path=payload.bin",
+            Some(ALICE),
+            "application/octet-stream",
+            b"12345".to_vec(),
+        )
+        .await;
+    assert_eq!(response.status(), 413);
+    let body: serde_json::Value = response.json().await.expect("json");
+    assert_eq!(body["error"], "payload_too_large");
+    assert_eq!(server.store_bytes().await, 0);
+}
+
+#[tokio::test]
+async fn an_uploaded_typst_file_can_be_imported() {
+    let server = TestServer::start().await;
+    let uploaded: serde_json::Value = server
+        .post_bytes(
+            "/api/v1/assets?path=lib.typ",
+            Some(ALICE),
+            "text/plain",
+            b"#let greeting = [Hello]".to_vec(),
+        )
+        .await
+        .json()
+        .await
+        .expect("json");
+    let response = server
+        .post_json(
+            "/api/v1/render",
+            Some(ALICE),
+            serde_json::json!({
+                "source": "#import \"lib.typ\": greeting\n#greeting",
+                "assets": [uploaded["id"]],
+            }),
+        )
+        .await;
+    assert_eq!(response.status(), 200, "{:?}", response.text().await);
 }
 
 #[tokio::test]
@@ -1446,7 +1617,7 @@ async fn oauth_metadata_is_absent_when_oidc_is_not_configured() {
 
 #[tokio::test]
 async fn a_runaway_document_times_out_and_the_server_keeps_serving() {
-    let server = TestServer::start_with(&[("COMPILE_TIMEOUT", "3s")]).await;
+    let server = TestServer::start_with(&[("COMPILE_TIMEOUT", "10s")]).await;
 
     let response = server
         .post_json(
@@ -1475,10 +1646,59 @@ async fn a_runaway_document_times_out_and_the_server_keeps_serving() {
     assert_eq!(after.status(), 200);
 }
 
+#[tokio::test]
+async fn waiting_renders_stage_no_files() {
+    let server =
+        TestServer::start_with(&[("COMPILE_TIMEOUT", "2s"), ("MAX_CONCURRENT_COMPILES", "1")])
+            .await;
+    let render = |source: &str| {
+        server
+            .client
+            .post(server.url("/api/v1/render"))
+            .bearer_auth(ALICE)
+            .json(&serde_json::json!({ "source": source }))
+            .send()
+    };
+    let slow = tokio::spawn(render(
+        "#let acc = 0\n#for i in range(20000) { for j in range(20000) { acc = acc + 1 } }\n#acc",
+    ));
+    while server.compile_workspaces().is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let waiting: Vec<_> = (0..8).map(|_| tokio::spawn(render("= Waiting"))).collect();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(server.compile_workspaces().len(), 1);
+
+    assert_eq!(slow.await.expect("join").expect("slow").status(), 504);
+    for request in waiting {
+        request.await.expect("join").expect("response");
+    }
+}
+
+#[tokio::test]
+async fn a_flood_of_warnings_is_cut_short() {
+    let server = TestServer::start().await;
+    let body: serde_json::Value = server
+        .post_json(
+            "/api/v1/render",
+            Some(ALICE),
+            serde_json::json!({
+                "source": "#for i in range(200) { text(font: \"x\" + str(i))[a] }",
+            }),
+        )
+        .await
+        .json()
+        .await
+        .expect("json");
+    let diagnostics = body["diagnostics"].as_array().expect("diagnostics");
+    assert_eq!(diagnostics.len(), 51);
+    assert_eq!(diagnostics[50]["message"], "150 more diagnostics omitted");
+}
+
 /// 40 levels that each check the next one twice: 2^40 steps.
 #[tokio::test]
 async fn an_explosive_uploaded_schema_is_stopped_by_the_deadline() {
-    let server = TestServer::start_with(&[("COMPILE_TIMEOUT", "3s")]).await;
+    let server = TestServer::start_with(&[("COMPILE_TIMEOUT", "10s")]).await;
     let mut defs = serde_json::json!({ "l40": { "type": "object" } });
     for level in 0..40 {
         let next = serde_json::json!({ "$ref": format!("#/$defs/l{}", level + 1) });

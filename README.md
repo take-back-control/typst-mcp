@@ -42,7 +42,7 @@ tenants can list or render (`TYPST_MCP_PRIVATE_TEMPLATE_DIR` with
 `TYPST_MCP_PRIVATE_TEMPLATE_TENANTS`). To every other caller a private template answers
 exactly as a name that does not exist, and metrics and audit logs record it only as
 `private`. Callers can also upload their own templates for a week with
-`typst_upload_template`.
+`typst_upload_template`. The format is described in [`docs/templates.md`](docs/templates.md).
 
 ## Quick start
 
@@ -100,7 +100,7 @@ OIDC is configured.
 | `TYPST_MCP_OIDC_ISSUER` | one door | — | Entra issuer, `https://login.microsoftonline.com/<tenant-id>/v2.0`. |
 | `TYPST_MCP_OIDC_AUDIENCE` | with issuer | — | Comma-separated `aud` values: the App ID URI first, then the API's client id. |
 | `TYPST_MCP_OIDC_TENANT_ID` | no | — | Directory GUID checked against the token's `tid`. |
-| `TYPST_MCP_OIDC_SCOPE` | no | `render` | Scope a token must carry. |
+| `TYPST_MCP_OIDC_SCOPE` | no | `render` | Scope a token must carry, bare or as the full `api://…/render`. |
 | `TYPST_MCP_DCR_CLIENT_ID` | no | — | Public client id that `/register` hands out; turns on the OAuth proxy. |
 | `TYPST_MCP_OAUTH_REDIRECT_URIS` | with DCR | — | Client redirect URIs, comma-separated, e.g. `https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,http://localhost/callback`. Matched exactly, except that the port of an `http` loopback entry is ignored; `http` only on loopback. |
 | `TYPST_MCP_API_KEYS` | one door | — | `name:secret,…` for `/api/v1`; secrets at least 32 bytes, unique labels. |
@@ -119,11 +119,11 @@ OIDC is configured.
 | `TYPST_MCP_WORKER_MEMORY_BYTES` | no | `536870912` | Memory limit per compile worker. |
 | `TYPST_MCP_WORKER_EXE` | no | this binary | Compile worker executable. |
 | `TYPST_MCP_MAX_MCP_SESSIONS` | no | `256` | Concurrent MCP sessions; one user can hold at most 32. |
-| `TYPST_MCP_MAX_BUNDLE_BYTES` | no | `8388608` | Largest compile bundle. |
-| `TYPST_MCP_MAX_UPLOAD_BYTES` | no | `16777216` | Largest upload. |
+| `TYPST_MCP_MAX_BUNDLE_BYTES` | no | `8388608` | Largest compile bundle, and largest single asset. |
+| `TYPST_MCP_MAX_UPLOAD_BYTES` | no | `16777216` | Largest request body, on REST and `/mcp`. |
 | `TYPST_MCP_MAX_PAGES` | no | `200` | Page limit per document. |
 | `TYPST_MCP_PREVIEW_MAX_PX` | no | `2000` | Preview image size limit. |
-| `TYPST_MCP_SIGNED_URL_TTL` | no | `15m` | Lifetime of a signed link. |
+| `TYPST_MCP_SIGNED_URL_TTL` | no | `15m` | Lifetime of a signed link, at most until the document expires. |
 | `TYPST_MCP_OUTPUT_TTL` | no | `2h` | Lifetime of rendered output. |
 | `TYPST_MCP_ASSET_TTL` | no | `24h` | Lifetime of uploaded assets. |
 | `TYPST_MCP_TEMPLATE_TTL` | no | `7d` | Lifetime of uploaded templates. |
@@ -131,7 +131,7 @@ OIDC is configured.
 | `TYPST_MCP_MAX_STORE_BYTES` | no | `2147483648` | Store quota overall. |
 | `TYPST_MCP_MAX_TENANT_ENTRIES` | no | `10000` | Entries per tenant. |
 | `TYPST_MCP_MAX_STORE_ENTRIES` | no | `50000` | Entries overall. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | no | — | Enables OTLP/gRPC trace export. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | no | — | Enables OTLP/gRPC trace export. An `https` collector needs a certificate from a public CA. |
 | `OTEL_SERVICE_NAME` | no | `typst-mcp` | Service name for traces. |
 
 ## Security
@@ -197,12 +197,23 @@ curl -H 'Authorization: Bearer sk_dev_0123456789abcdef0123456789abcdef' \
   'http://127.0.0.1:3000/api/v1/render?output=pdf' -o hi.pdf
 ```
 
-Other routes under `/api/v1`: `/templates`, `/templates/{name}`, `/assets`,
-`/fonts` and `/links`.
+Routes under `/api/v1`, all with an API key:
+
+| Route | Parameters |
+|---|---|
+| `POST /render` (also `/compile`) | JSON: `source`, or `files` (`[{path, text}]`) and `main`, or `template` with `data`, `body` and `overrides`. Also `inputs` and `assets` (ids). `?output=pdf` returns the PDF instead of storing it. |
+| `GET /templates` | `?include_ephemeral=false` leaves out uploaded templates. |
+| `POST /templates` | Body: a tar or tar.gz of the template's files. |
+| `GET /templates/{name}` | A name or `tpl_` id. Returns the schema and example. |
+| `DELETE /templates/{name}` | The `tpl_` id of an uploaded template. |
+| `GET /assets` | `?kind=image`, `font` or `data`; `?limit=`, default 100, at most 1000. |
+| `POST /assets` | `?path=images/logo.png`, the path the document uses; optional `?kind=`. Body: the file. |
+| `GET /fonts` | `?query=` filters by family name. |
+| `POST /links` | JSON: `job_id`, optional `ttl_seconds` (at least 1). |
 
 Engineering notes for contributors and agents are in [`AGENTS.md`](AGENTS.md).
 
 ## License
 
 MIT (SPDX: `MIT`) — Copyright (c) 2026 Julian Lindner, as in [LICENSE](LICENSE). Bundled fonts keep their
-own licences (SIL OFL) in `fonts/`.
+own licences (SIL OFL, and Apache 2.0 for Roboto Slab): see [`fonts/LICENSES.md`](fonts/LICENSES.md).

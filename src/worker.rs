@@ -14,9 +14,11 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::bundle::{Bundle, BundleFile, FileContent};
 use crate::compile::{CompileOptions, compile};
+use crate::diagnostics;
 use crate::fonts::FontLibrary;
 use crate::job_io::{PDF_NAME, preview_filename};
 use crate::protocol::{Job, JobFileKind, JobPreview, JobResult, read_frame, write_frame};
@@ -39,6 +41,7 @@ pub fn run() -> i32 {
     // Self-imposed before any real allocation, so a runaway document hits this rather
     // than the container's memory limit — which would take the server with it.
     apply_memory_limit(job.limits.memory_bytes);
+    apply_cpu_limit(job.limits.cpu_seconds);
     limit_threads();
 
     let result = execute(&job);
@@ -131,12 +134,12 @@ fn execute(job: &Job) -> JobResult {
             JobResult::Ok {
                 pages: out.pages,
                 previews,
-                diagnostics: out.diagnostics,
+                diagnostics: diagnostics::cap(out.diagnostics),
             }
         }
         Err(err) => JobResult::Failed {
             message: err.to_string(),
-            diagnostics: err.diagnostics(),
+            diagnostics: diagnostics::cap(err.diagnostics()),
         },
     }
 }
@@ -157,6 +160,22 @@ fn apply_memory_limit(bytes: u64) {
     if let Err(err) = rlimit::setrlimit(rlimit::Resource::AS, bytes, bytes) {
         eprintln!("worker: could not set RLIMIT_AS to {bytes}: {err}");
     }
+}
+
+/// End a worker whose parent was killed before it could enforce the deadline.
+fn apply_cpu_limit(seconds: u64) {
+    if let Err(err) = rlimit::setrlimit(rlimit::Resource::CPU, seconds, seconds) {
+        eprintln!("worker: could not set RLIMIT_CPU to {seconds}: {err}");
+    }
+}
+
+/// The CPU time a worker may use within a wall-clock `deadline`: every thread busy
+/// throughout, plus one, so that a live parent always enforces the deadline first.
+pub fn cpu_seconds(deadline: Duration) -> u64 {
+    deadline
+        .as_secs()
+        .saturating_add(1)
+        .saturating_mul(WORKER_THREADS as u64 + 1)
 }
 
 /// Typst lays out and exports in parallel on rayon's global pool, which defaults to

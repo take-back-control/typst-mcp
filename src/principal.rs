@@ -41,7 +41,7 @@ pub enum Principal {
     },
     /// A service, authenticated by a static API key.
     Service {
-        /// The key's label from configuration, e.g. `cardmunk`.
+        /// The key's label from configuration, e.g. `billing`.
         label: String,
     },
 }

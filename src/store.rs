@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::principal::TenantId;
+use crate::templates::Summary;
 
 /// What is being stored. Each kind gets its own retention and its own subdirectory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -124,6 +125,7 @@ pub struct Meta {
     pub filename: Option<String>,
     pub content_type: Option<String>,
     pub asset_role: Option<AssetRole>,
+    pub template: Option<Summary>,
 }
 
 impl Meta {
@@ -132,6 +134,7 @@ impl Meta {
             filename: Some(filename.into()),
             content_type: Some(content_type.into()),
             asset_role: None,
+            template: None,
         }
     }
 }
@@ -170,6 +173,9 @@ pub struct Entry {
     pub content_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_role: Option<AssetRole>,
+    /// Absent on templates stored by 0.4.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<Summary>,
 }
 
 impl Entry {
@@ -263,9 +269,6 @@ impl Store {
             });
         }
 
-        create_dir(&dir)?;
-        self.write_atomic(&path, bytes)?;
-
         let timestamp = now();
         let entry = Entry {
             id,
@@ -276,9 +279,14 @@ impl Store {
             filename: meta.filename,
             content_type: meta.content_type,
             asset_role: meta.asset_role,
+            template: meta.template,
         };
-        if let Err(error) = self.write_meta(&dir, &entry) {
-            let _ = std::fs::remove_file(&path);
+        let written = create_dir(&dir)
+            .and_then(|()| self.write_atomic(&path, bytes))
+            .and_then(|()| self.write_meta(&dir, &entry));
+        if let Err(error) = written {
+            // No quota or expiry covers what a failed write leaves behind.
+            let _ = std::fs::remove_dir_all(&dir);
             return Err(error);
         }
 
@@ -314,6 +322,13 @@ impl Store {
                 StoreError::Io { path, source }
             }
         })
+    }
+
+    /// Whether an entry's file is still on disk.
+    pub fn has_file(&self, tenant: &TenantId, entry: &Entry, name: &str) -> bool {
+        self.entry_dir(tenant, entry.kind, &entry.id)
+            .join(safe_name(name))
+            .is_file()
     }
 
     /// Metadata for one entry.
@@ -442,17 +457,15 @@ impl Store {
             .root
             .join("tmp")
             .join(format!("{}.part", new_id(Kind::Output)));
-        std::fs::write(&tmp, bytes).map_err(|source| StoreError::Io {
-            path: tmp.clone(),
-            source,
-        })?;
-        std::fs::rename(&tmp, path).map_err(|source| {
-            let _ = std::fs::remove_file(&tmp);
-            StoreError::Io {
-                path: path.to_owned(),
-                source,
-            }
-        })
+        std::fs::write(&tmp, bytes)
+            .and_then(|()| std::fs::rename(&tmp, path))
+            .map_err(|source| {
+                let _ = std::fs::remove_file(&tmp);
+                StoreError::Io {
+                    path: path.to_owned(),
+                    source,
+                }
+            })
     }
 
     fn write_meta(&self, dir: &Path, entry: &Entry) -> Result<(), StoreError> {
@@ -682,6 +695,50 @@ mod tests {
                 .expect("reads"),
             b"%PDF-1.7"
         );
+    }
+
+    #[test]
+    fn a_template_stored_without_a_summary_still_loads() {
+        let (dir, store) = store(Limits::default());
+        let alice = tenant("alice");
+        let entry = store
+            .put(
+                &alice,
+                Kind::Template,
+                "template.tar",
+                b"x",
+                Meta::default(),
+            )
+            .expect("stores");
+        let meta = store
+            .entry_dir(&alice, Kind::Template, &entry.id)
+            .join(META_NAME);
+        assert!(
+            !std::fs::read_to_string(meta)
+                .expect("meta")
+                .contains("\"template\":{")
+        );
+        drop(store);
+
+        let reopened = Store::open(dir.path(), Limits::default()).expect("opens");
+        let listed = reopened.list(&alice, Kind::Template);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].template, None);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_nothing_behind() {
+        let (dir, store) = store(Limits::default());
+        let alice = tenant("alice");
+        std::fs::remove_dir(dir.path().join("tmp")).expect("remove tmp");
+
+        store
+            .put(&alice, Kind::Asset, "logo.png", b"x", Meta::default())
+            .expect_err("nowhere to write");
+
+        let assets = dir.path().join(format!("t_{alice}")).join("assets");
+        assert_eq!(std::fs::read_dir(assets).expect("assets").count(), 0);
+        assert!(store.is_empty());
     }
 
     #[test]

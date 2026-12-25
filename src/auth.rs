@@ -127,21 +127,25 @@ impl ApiKeyAuth {
         }
     }
 
+    /// [`Self::authenticate`] without counting a failure, for a caller that has another
+    /// proof to try.
+    pub fn check(&self, headers: &HeaderMap) -> Result<Authenticated, AuthError> {
+        if self.keys.is_empty() {
+            return Err(AuthError::Unavailable);
+        }
+        let presented = bearer(headers)?;
+        let key = self
+            .keys
+            .authenticate(presented)
+            .ok_or(AuthError::Rejected)?;
+        Ok(Authenticated {
+            principal: key.principal(),
+            fingerprint: key.fingerprint().to_owned(),
+        })
+    }
+
     pub fn authenticate(&self, headers: &HeaderMap) -> Result<Authenticated, AuthError> {
-        let result = (|| {
-            if self.keys.is_empty() {
-                return Err(AuthError::Unavailable);
-            }
-            let presented = bearer(headers)?;
-            let key = self
-                .keys
-                .authenticate(presented)
-                .ok_or(AuthError::Rejected)?;
-            Ok(Authenticated {
-                principal: key.principal(),
-                fingerprint: key.fingerprint().to_owned(),
-            })
-        })();
+        let result = self.check(headers);
         if let Err(error) = &result {
             self.metrics.auth_failure((*error).metric_reason());
         }
@@ -192,27 +196,30 @@ impl OidcAuth {
         }
     }
 
+    /// [`Self::authenticate`] without counting a failure, for a caller that has another
+    /// proof to try.
+    pub async fn check(&self, headers: &HeaderMap) -> Result<Authenticated, AuthError> {
+        let Some(validator) = &self.validator else {
+            return Err(AuthError::Unavailable);
+        };
+        let token = bearer(headers)?;
+        match validator.validate(token).await {
+            Ok(principal) => Ok(Authenticated {
+                fingerprint: crate::principal::fingerprint(principal.display()),
+                principal,
+            }),
+            // A provider we cannot reach is our failure, not a bad credential — telling
+            // the caller their token was rejected would send them to re-authenticate
+            // for no reason.
+            Err(TokenError::ProviderUnavailable) => Err(AuthError::ProviderUnavailable),
+            Err(TokenError::Malformed) => Err(AuthError::Malformed),
+            Err(_) => Err(AuthError::Rejected),
+        }
+    }
+
     /// Validate the request's bearer token.
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Authenticated, AuthError> {
-        let result = async {
-            let Some(validator) = &self.validator else {
-                return Err(AuthError::Unavailable);
-            };
-            let token = bearer(headers)?;
-            match validator.validate(token).await {
-                Ok(principal) => Ok(Authenticated {
-                    fingerprint: crate::principal::fingerprint(principal.display()),
-                    principal,
-                }),
-                // A provider we cannot reach is our failure, not a bad credential — telling
-                // the caller their token was rejected would send them to re-authenticate
-                // for no reason.
-                Err(TokenError::ProviderUnavailable) => Err(AuthError::ProviderUnavailable),
-                Err(TokenError::Malformed) => Err(AuthError::Malformed),
-                Err(_) => Err(AuthError::Rejected),
-            }
-        }
-        .await;
+        let result = self.check(headers).await;
         if let Err(error) = &result {
             self.metrics.auth_failure((*error).metric_reason());
         }

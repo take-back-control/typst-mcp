@@ -42,7 +42,7 @@ fn main() -> ExitCode {
 }
 
 async fn serve() -> anyhow::Result<()> {
-    let _telemetry = init_tracing()?;
     let config = Config::from_env()?;
+    let _telemetry = init_tracing(config.log_json)?;
     Server::build(config)?.serve().await
 }

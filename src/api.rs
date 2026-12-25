@@ -11,6 +11,7 @@ use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{ApiKeyAuth, AuthError, Authenticated, OidcAuth, unauthorized};
+use crate::bundle::BundleError;
 use crate::config::Config;
 use crate::error::ApiError;
 use crate::metrics::Metrics;
@@ -20,6 +21,7 @@ use crate::principal::TenantId;
 use crate::render::{DOCUMENT_NAME, RenderRequest, RenderService};
 use crate::signing::SignatureError;
 use crate::store::{AssetRole, Entry, Kind, Meta};
+use crate::templates::{Summary, Template, TemplateKind};
 
 /// For the public OAuth endpoints, whose real bodies are a few KiB.
 const MAX_OAUTH_REQUEST_BYTES: usize = 64 * 1024;
@@ -166,7 +168,9 @@ fn mcp_router(state: AppState) -> axum::Router {
     // loopback. A request with no `Origin` (every non-browser client) still passes.
     let mcp_config = StreamableHttpServerConfig::default()
         .with_allowed_hosts(allowed_mcp_hosts(&state.config.public_url))
-        .with_allowed_origins(state.config.mcp_allowed_origins());
+        .with_allowed_origins(state.config.mcp_allowed_origins())
+        // axum's body limit does not reach a nested service.
+        .with_max_request_body_bytes(state.config.max_upload_bytes);
 
     let service = StreamableHttpService::new(
         move || {
@@ -339,11 +343,11 @@ async fn render(
 // -- templates ------------------------------------------------------------------
 
 #[derive(Serialize)]
-struct TemplateSummary {
+struct TemplateItem {
     id: String,
     name: String,
     kind: &'static str,
-    template_kind: &'static str,
+    template_kind: TemplateKind,
     version: String,
     description: String,
     data_fields: Vec<String>,
@@ -363,25 +367,21 @@ fn default_true() -> bool {
     true
 }
 
-fn template_summary(
+fn template_item(
     id: String,
     source: &'static str,
     expires_at: Option<u64>,
-    template: &crate::templates::Template,
-) -> TemplateSummary {
-    TemplateSummary {
+    summary: Summary,
+) -> TemplateItem {
+    TemplateItem {
         id,
-        name: template.name().to_owned(),
+        name: summary.name,
         kind: source,
-        template_kind: template.manifest.kind.as_str(),
-        version: template.manifest.version.clone(),
-        description: template.manifest.description.clone(),
-        data_fields: template
-            .data_fields()
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        notice: template.manifest.notice.clone(),
+        template_kind: summary.kind,
+        version: summary.version,
+        description: summary.description,
+        data_fields: summary.data_fields,
+        notice: summary.notice,
         expires_at,
     }
 }
@@ -393,7 +393,7 @@ pub(crate) fn template_list(
     include_ephemeral: bool,
 ) -> serde_json::Value {
     let catalog = render.templates();
-    let mut templates: Vec<TemplateSummary> = catalog
+    let mut templates: Vec<TemplateItem> = catalog
         .visible(tenant)
         .into_iter()
         .map(|template| {
@@ -402,16 +402,16 @@ pub(crate) fn template_list(
             } else {
                 "baked"
             };
-            template_summary(template.name().to_owned(), kind, None, template)
+            template_item(template.name().to_owned(), kind, None, template.summary())
         })
         .collect();
     if include_ephemeral {
-        for (entry, template) in render.ephemeral_templates(tenant) {
-            templates.push(template_summary(
+        for (entry, summary) in render.ephemeral_templates(tenant) {
+            templates.push(template_item(
                 entry.id,
                 "ephemeral",
                 Some(entry.expires_at),
-                &template,
+                summary,
             ));
         }
     }
@@ -461,30 +461,12 @@ async fn upload_template(
     body: axum::body::Bytes,
 ) -> Response {
     let started = std::time::Instant::now();
-    let template =
-        match crate::templates::Template::from_archive(&body, state.config.max_bundle_bytes) {
-            Ok(template) => template,
-            Err(error) => {
-                crate::audit::AuditEvent {
-                    tenant_fp: &caller.0.fingerprint,
-                    operation: "rest_upload_template",
-                    job_id: None,
-                    template: None,
-                    bytes: body.len(),
-                    pages: 0,
-                    duration_ms: started.elapsed().as_millis(),
-                    outcome: "error",
-                    diagnostic_count: 0,
-                }
-                .emit();
-                return ApiError::from(error).into_response();
-            }
-        };
-    let template_name = template.name().to_owned();
     let tenant = caller.tenant(&state);
     match state
         .render
-        .upload_template(&tenant, None, template.source_files())
+        .upload_template(&tenant, None, || {
+            Template::from_archive(&body, state.config.max_bundle_bytes)
+        })
         .await
     {
         Ok(uploaded) => {
@@ -492,7 +474,7 @@ async fn upload_template(
                 tenant_fp: &caller.0.fingerprint,
                 operation: "rest_upload_template",
                 job_id: None,
-                template: Some(&template_name),
+                template: Some(&uploaded.name),
                 bytes: body.len(),
                 pages: 0,
                 duration_ms: started.elapsed().as_millis(),
@@ -507,7 +489,7 @@ async fn upload_template(
                 tenant_fp: &caller.0.fingerprint,
                 operation: "rest_upload_template",
                 job_id: None,
-                template: Some(&template_name),
+                template: None,
                 bytes: body.len(),
                 pages: 0,
                 duration_ms: started.elapsed().as_millis(),
@@ -560,6 +542,14 @@ async fn upload_asset(
     if body.is_empty() {
         return ApiError::bad_request("asset body must not be empty").into_response();
     }
+    // Every render counts its assets against the bundle limit.
+    if body.len() > state.config.max_bundle_bytes {
+        return ApiError::from(BundleError::TooLarge {
+            actual: body.len(),
+            limit: state.config.max_bundle_bytes,
+        })
+        .into_response();
+    }
     // Normalised here, so a hostile path is refused before anything is written.
     let path = match crate::bundle::normalise_path(&query.path) {
         Ok(path) => path,
@@ -594,6 +584,7 @@ async fn upload_asset(
             filename: Some(path.clone()),
             content_type: Some(content_type.clone()),
             asset_role: Some(asset_role),
+            template: None,
         },
     ) {
         Ok(entry) => {
@@ -792,23 +783,26 @@ async fn download(
     };
 
     let has_authorization = headers.contains_key(header::AUTHORIZATION);
-    let mut provider_unavailable = false;
+    // Counted only when the signature is refused as well.
+    let mut failure = None;
     let authorised = has_authorization
-        && match state.api_key_auth.authenticate(&headers) {
+        && match state.api_key_auth.check(&headers) {
             // A credential must belong to the tenant in the path, or any valid key could
             // read any tenant's documents.
             Ok(caller) => caller.principal.tenant(&state.config.tenant_salt) == tenant,
             Err(_) if state.oidc_auth.is_configured() => {
-                match state.oidc_auth.authenticate(&headers).await {
+                match state.oidc_auth.check(&headers).await {
                     Ok(caller) => caller.principal.tenant(&state.config.tenant_salt) == tenant,
-                    Err(AuthError::ProviderUnavailable) => {
-                        provider_unavailable = true;
+                    Err(error) => {
+                        failure = Some(error);
                         false
                     }
-                    Err(_) => false,
                 }
             }
-            Err(_) => false,
+            Err(error) => {
+                failure = Some(error);
+                false
+            }
         };
 
     if !authorised {
@@ -818,6 +812,9 @@ async fn download(
             params.get("exp").map(String::as_str),
             params.get("sig").map(String::as_str),
         );
+        if let (Err(_), Some(error)) = (&signature, failure) {
+            state.metrics.auth_failure(error.metric_reason());
+        }
         match signature {
             Ok(()) => {}
             Err(SignatureError::Expired) => {
@@ -826,7 +823,7 @@ async fn download(
             }
             // An invalid or absent signature is indistinguishable from a wrong id on
             // purpose: probing must not reveal which documents exist.
-            Err(_) if provider_unavailable => {
+            Err(_) if failure == Some(AuthError::ProviderUnavailable) => {
                 return ApiError::auth(AuthError::ProviderUnavailable, state.oidc_auth.challenge())
                     .into_response();
             }

@@ -251,6 +251,11 @@ pub enum TemplateError {
     NonTextMetadata(String),
     #[error("uploaded template name {requested:?} does not match manifest name {manifest:?}")]
     NameMismatch { requested: String, manifest: String },
+    #[error(
+        "the template's name, version, description, notice and data field names are {actual} \
+         bytes together; the limit is {MAX_SUMMARY_BYTES}"
+    )]
+    SummaryTooLarge { actual: usize },
     #[error("template archive member {path:?} is not a regular file")]
     NonFileMember { path: String },
     #[error("template archive is invalid: {0}")]
@@ -282,6 +287,36 @@ pub enum TemplateError {
     Bundle(#[from] crate::bundle::BundleError),
     #[error(transparent)]
     Value(#[from] ValueError),
+}
+
+/// Longest [`Summary`] an upload may have, in bytes of text. The store keeps one in
+/// memory per uploaded template.
+const MAX_SUMMARY_BYTES: usize = 8 * 1024;
+
+/// What a listing says about a template, kept beside an uploaded one so that listing
+/// does not read its files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    pub name: String,
+    pub kind: TemplateKind,
+    pub version: String,
+    pub description: String,
+    pub data_fields: Vec<String>,
+    pub notice: Option<String>,
+}
+
+impl Summary {
+    pub fn check_size(&self) -> Result<(), TemplateError> {
+        let actual = self.name.len()
+            + self.version.len()
+            + self.description.len()
+            + self.notice.as_ref().map_or(0, String::len)
+            + self.data_fields.iter().map(String::len).sum::<usize>();
+        if actual > MAX_SUMMARY_BYTES {
+            return Err(TemplateError::SummaryTooLarge { actual });
+        }
+        Ok(())
+    }
 }
 
 /// A loaded template: its manifest, its files, and its optional data schema.
@@ -562,12 +597,7 @@ impl Template {
                 }
                 .into());
             }
-            let content = match String::from_utf8(content) {
-                Ok(text) if is_text(&path) => FileContent::Text(text),
-                Ok(text) => FileContent::Binary(text.into_bytes()),
-                Err(error) => FileContent::Binary(error.into_bytes()),
-            };
-            files.push(BundleFile { path, content });
+            files.push(uploaded_file(path, content));
         }
 
         Self::from_source_files(files, max_bytes)
@@ -602,6 +632,19 @@ impl Template {
             .chain(schema.into_iter().flat_map(|properties| properties.keys()))
             .map(String::as_str)
             .collect()
+    }
+
+    /// What a listing says about this template.
+    pub fn summary(&self) -> Summary {
+        let manifest = &self.manifest;
+        Summary {
+            name: manifest.name.clone(),
+            kind: manifest.kind,
+            version: manifest.version.clone(),
+            description: manifest.description.clone(),
+            data_fields: self.data_fields().into_iter().map(str::to_owned).collect(),
+            notice: manifest.notice.clone(),
+        }
     }
 
     /// An empty document that carries the schema, so that a worker checks it.
@@ -1128,6 +1171,17 @@ fn collect_files(root: &Path, name: &str) -> Result<Vec<BundleFile>, TemplateErr
 
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
+}
+
+/// An uploaded file, as text when its name and content both say so. Typst can import
+/// only text.
+pub(crate) fn uploaded_file(path: String, bytes: Vec<u8>) -> BundleFile {
+    let content = match String::from_utf8(bytes) {
+        Ok(text) if is_text(&path) => FileContent::Text(text),
+        Ok(text) => FileContent::Binary(text.into_bytes()),
+        Err(error) => FileContent::Binary(error.into_bytes()),
+    };
+    BundleFile { path, content }
 }
 
 fn is_text(path: &str) -> bool {

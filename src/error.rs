@@ -225,6 +225,7 @@ impl From<TemplateError> for ApiError {
             | TemplateError::UnknownOverride(_)
             | TemplateError::NonTextMetadata(_)
             | TemplateError::NameMismatch { .. }
+            | TemplateError::SummaryTooLarge { .. }
             | TemplateError::NonFileMember { .. }
             | TemplateError::BadArchive(_)
             | TemplateError::BadPath { .. }
@@ -249,9 +250,10 @@ impl From<RenderError> for ApiError {
                     .collect();
                 Self::unknown_template(&name, &names)
             }
-            RenderError::Ambiguous | RenderError::Empty | RenderError::OverridesWithoutTemplate => {
-                Self::bad_request(error.to_string())
-            }
+            RenderError::Ambiguous
+            | RenderError::Empty
+            | RenderError::OverridesWithoutTemplate
+            | RenderError::ZeroLinkTtl => Self::bad_request(error.to_string()),
             RenderError::DuplicateAsset(_) => Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ErrorCode::InvalidBundle,

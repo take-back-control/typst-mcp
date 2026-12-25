@@ -173,6 +173,7 @@ struct TestServer {
     base: String,
     client: reqwest::Client,
     idp: MockIdp,
+    metrics: axum::Router,
     _data: tempfile::TempDir,
 }
 
@@ -250,6 +251,7 @@ impl TestServer {
         let mut config = config;
         config.public_url = public_url.map_or_else(|| base.clone(), str::to_owned);
         let server = Server::build(config).expect("build");
+        let metrics = server.metrics_router();
         let app = if logged {
             server.logged_router()
         } else {
@@ -263,8 +265,22 @@ impl TestServer {
             base,
             client: reqwest::Client::new(),
             idp,
+            metrics,
             _data: data,
         }
+    }
+
+    async fn metrics_text(&self) -> String {
+        let request = axum::http::Request::get("/metrics")
+            .body(axum::body::Body::empty())
+            .expect("request");
+        let response = tower::ServiceExt::oneshot(self.metrics.clone(), request)
+            .await
+            .expect("metrics");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        String::from_utf8(body.to_vec()).expect("utf8")
     }
 
     /// POST a raw JSON-RPC body, exactly as given.
@@ -728,6 +744,29 @@ async fn mcp_compile_accepts_multifile_data_inputs_and_main() {
 }
 
 #[tokio::test]
+async fn a_request_larger_than_the_sdk_default_is_accepted() {
+    let server = TestServer::start().await;
+    let token = server.idp.token("alice");
+    let padding = "x".repeat(5 * 1024 * 1024);
+    let result = server
+        .call(
+            &token,
+            "tools/call",
+            serde_json::json!({
+                "name": "typst_compile",
+                "arguments": {
+                    "files": [
+                        { "path": "main.typ", "text": "= Large bundle" },
+                        { "path": "notes.txt", "text": padding },
+                    ],
+                },
+            }),
+        )
+        .await;
+    assert_eq!(json_content_of(&result)["pages"], 1);
+}
+
+#[tokio::test]
 async fn an_oidc_bearer_fetches_only_its_own_pdf() {
     let server = TestServer::start().await;
     let alice = server.idp.token("alice");
@@ -755,6 +794,8 @@ async fn an_oidc_bearer_fetches_only_its_own_pdf() {
         .expect("Alice download");
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["content-type"], "application/pdf");
+    let metrics = server.metrics_text().await;
+    assert!(!metrics.contains("auth_failures_total{"), "{metrics}");
 
     let denied = server
         .client
@@ -778,6 +819,11 @@ async fn an_oidc_bearer_fetches_only_its_own_pdf() {
             .expect("expired token")
             .status(),
         404
+    );
+    let metrics = server.metrics_text().await;
+    assert!(
+        metrics.contains("auth_failures_total{reason=\"rejected\"} 1"),
+        "{metrics}"
     );
 
     let no_header = server

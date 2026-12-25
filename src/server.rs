@@ -196,16 +196,12 @@ async fn shutdown_signal() {
     }
 }
 
-/// Set up logging from `TYPST_MCP_LOG_FORMAT` and `RUST_LOG`.
-pub fn init_tracing() -> anyhow::Result<Option<crate::telemetry::Telemetry>> {
+/// Set up logging from the configured format and `RUST_LOG`.
+pub fn init_tracing(json: bool) -> anyhow::Result<Option<crate::telemetry::Telemetry>> {
     use tracing_subscriber::prelude::*;
 
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("typst_mcp=info,warn"));
-
-    let json = std::env::var("TYPST_MCP_LOG_FORMAT")
-        .map(|v| v.eq_ignore_ascii_case("json"))
-        .unwrap_or(true);
 
     let telemetry = crate::telemetry::Telemetry::from_env()?;
     if json {

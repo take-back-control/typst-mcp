@@ -2,6 +2,36 @@
 
 All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- At most 32 requests wait for a compile slot. Any more get 503 at once.
+- An asset larger than `TYPST_MCP_MAX_BUNDLE_BYTES` is refused at upload. It could be stored but never used.
+- At most 50 diagnostics are returned per compile, with a note that counts the rest.
+- `ttl_seconds` for a link must be at least 1, and a link never outlives its document.
+- An unknown `TYPST_MCP_LOG_FORMAT` stops the start instead of meaning `pretty`. An empty one means `json`.
+- An uploaded template's name, version, description, notice and field names may take 8 KiB together.
+
+### Fixed
+
+- Listing templates no longer loads every uploaded template into memory.
+- Renders and template uploads that wait for a compile slot no longer hold their files in memory and on disk.
+- `/mcp` accepts requests up to `TYPST_MCP_MAX_UPLOAD_BYTES`. The limit was 4 MiB whatever the setting.
+- An `https` address in `OTEL_EXPORTER_OTLP_ENDPOINT` works. The server did not start with one.
+- Sign-ins keep working for up to 24 hours when the identity provider cannot be reached to refresh its keys.
+- A wrapper template with `fixture.json` but no `fixture.body.typ` can be uploaded.
+- `TYPST_MCP_OIDC_SCOPE` accepts the full form `api://…/render`, and an empty value means `render`. Both refused every token.
+- An uploaded `.typ` asset can be imported.
+- Downloading a document with an Entra token is no longer counted as an authentication failure.
+- A failed write to the store no longer leaves a partial file behind.
+- Compile workers have a CPU time limit, so they end even when the server was killed.
+
+### Documentation
+
+- `docs/templates.md` describes the template format, and the README lists the REST parameters.
+- The README names the Apache 2.0 licence of Roboto Slab.
+
 ## [0.4.0] - 2026-12-23
 
 Initial public release. The notes below are for installations that ran an earlier build.

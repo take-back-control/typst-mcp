@@ -24,8 +24,11 @@ use tokio::sync::Mutex;
 use crate::config::OidcConfig;
 use crate::principal::Principal;
 
-/// How long a fetched key set is trusted before being refreshed.
+/// How long a fetched key set is used before being refreshed.
 const JWKS_TTL: Duration = Duration::from_secs(60 * 60);
+
+/// How long its keys stay accepted when the provider cannot be reached to refresh it.
+const JWKS_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// No attacker-controlled key id may force more than one refresh in this window.
 const JWKS_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
@@ -150,6 +153,20 @@ struct KeyState {
     last_failure: Option<Instant>,
 }
 
+impl KeyState {
+    fn failed_recently(&self) -> bool {
+        self.last_failure
+            .is_some_and(|failed| failed.elapsed() < FETCH_FAILURE_BACKOFF)
+    }
+
+    fn refresh_due(&self) -> bool {
+        self.cache
+            .as_ref()
+            .is_some_and(|cache| cache.fetched_at.elapsed() >= JWKS_TTL)
+            && !self.failed_recently()
+    }
+}
+
 /// Validates access tokens against a configured provider.
 pub struct TokenValidator {
     config: OidcConfig,
@@ -177,7 +194,7 @@ impl TokenValidator {
     }
 
     /// Validate `token` and return who it belongs to.
-    pub async fn validate(&self, token: &str) -> Result<Principal, TokenError> {
+    pub async fn validate(self: &Arc<Self>, token: &str) -> Result<Principal, TokenError> {
         let header = decode_header(token).map_err(|_| TokenError::Malformed)?;
         // Only RSA: accepting whatever the token names would let an attacker choose a
         // weaker algorithm, and `none` is the classic version of that attack. Check
@@ -263,12 +280,14 @@ impl TokenValidator {
     /// Delegated tokens use `scp`, application tokens use `roles`; a deployment may
     /// legitimately use either, so both are accepted.
     fn has_scope(&self, claims: &Claims) -> bool {
-        let wanted = &self.config.scope;
-        // Entra prefixes delegated scopes with the App ID URI in some configurations,
-        // so match either the bare name or the qualified form.
-        let matches = |value: &str| {
-            value == wanted || value.rsplit('/').next().is_some_and(|tail| tail == wanted)
-        };
+        // Either side may carry the App ID URI: Entra adds it to delegated scopes in some
+        // configurations, and an operator may copy the full scope from the portal. `aud`
+        // is what ties the token to this server.
+        fn bare(scope: &str) -> &str {
+            scope.rsplit('/').next().unwrap_or_default()
+        }
+        let wanted = bare(&self.config.scope);
+        let matches = |value: &str| !wanted.is_empty() && bare(value) == wanted;
         claims
             .scp
             .as_deref()
@@ -277,10 +296,13 @@ impl TokenValidator {
     }
 
     /// Look up a signing key, refreshing at most once per interval for an unknown id.
-    async fn key(&self, kid: &str) -> Result<Option<DecodingKey>, TokenError> {
+    async fn key(self: &Arc<Self>, kid: &str) -> Result<Option<DecodingKey>, TokenError> {
         {
             let mut state = self.cache.lock().await;
             if let Some(result) = inspect_key_state(&mut state, kid, Instant::now()) {
+                if state.refresh_due() {
+                    self.refresh_in_background();
+                }
                 return result;
             }
         }
@@ -297,20 +319,44 @@ impl TokenValidator {
             }
         }
 
+        self.refresh_keys().await?;
+        let mut state = self.cache.lock().await;
+        let found = state
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.keys.get(kid).cloned());
+        if found.is_none() {
+            remember_unknown(&mut state, kid, Instant::now());
+        }
+        Ok(found)
+    }
+
+    /// Replace a key set past its TTL while requests keep using it.
+    fn refresh_in_background(self: &Arc<Self>) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let Ok(_refresh) = this.refresh.try_lock() else {
+                return;
+            };
+            // The previous owner may have just refreshed it.
+            if this.cache.lock().await.refresh_due() {
+                let _ = this.refresh_keys().await;
+            }
+        });
+    }
+
+    /// Fetch the keys and record the outcome. The caller holds `refresh`.
+    async fn refresh_keys(&self) -> Result<(), TokenError> {
         let fetched = self.fetch_keys().await;
         let mut state = self.cache.lock().await;
         match fetched {
             Ok(keys) => {
-                let found = keys.get(kid).cloned();
                 state.cache = Some(KeyCache {
                     keys,
                     fetched_at: Instant::now(),
                 });
                 state.last_failure = None;
-                if found.is_none() {
-                    remember_unknown(&mut state, kid, Instant::now());
-                }
-                Ok(found)
+                Ok(())
             }
             Err(err) => {
                 state.last_failure = Some(Instant::now());
@@ -379,7 +425,7 @@ fn inspect_key_state(
     }
 
     if let Some(cache) = state.cache.as_ref()
-        && cache.fetched_at.elapsed() < JWKS_TTL
+        && cache.fetched_at.elapsed() < JWKS_MAX_AGE
     {
         if let Some(key) = cache.keys.get(kid) {
             return Some(Ok(Some(key.clone())));
@@ -390,10 +436,7 @@ fn inspect_key_state(
         }
     }
 
-    if state
-        .last_failure
-        .is_some_and(|failed| failed.elapsed() < FETCH_FAILURE_BACKOFF)
-    {
+    if state.failed_recently() {
         return Some(Err(TokenError::ProviderUnavailable));
     }
 
@@ -582,6 +625,17 @@ mod tests {
     }
 
     #[test]
+    fn a_qualified_configured_scope_accepts_the_bare_claim() {
+        let mut oidc = config();
+        oidc.scope = "api://typst-mcp/render".into();
+        let v = TokenValidator::new(oidc);
+        assert!(v.has_scope(&claims(Some("render"), &[])));
+        assert!(v.has_scope(&claims(Some("api://typst-mcp/render"), &[])));
+        assert!(!v.has_scope(&claims(Some("write"), &[])));
+        assert!(!v.has_scope(&claims(Some(""), &[])));
+    }
+
+    #[test]
     fn an_application_role_is_accepted() {
         // Client-credentials tokens carry `roles` rather than `scp`.
         assert!(validator().has_scope(&claims(None, &["render"])));
@@ -722,6 +776,69 @@ mod tests {
 
         release.notify_one();
         assert!(refreshing.await.expect("join").expect("refresh").is_none());
+    }
+
+    async fn cache_known_key(validator: &TokenValidator, age: Duration) {
+        validator.cache.lock().await.cache = Some(KeyCache {
+            keys: HashMap::from([(
+                "known-key".to_owned(),
+                DecodingKey::from_secret(b"test-only"),
+            )]),
+            fetched_at: Instant::now()
+                .checked_sub(age)
+                .expect("the monotonic clock reaches back far enough"),
+        });
+    }
+
+    #[tokio::test]
+    async fn a_known_key_past_its_ttl_is_used_while_it_is_refreshed() {
+        let (validator, started, release) = blocking_validator().await;
+        cache_known_key(&validator, JWKS_TTL).await;
+
+        let known = tokio::time::timeout(Duration::from_millis(100), validator.key("known-key"))
+            .await
+            .expect("must not wait for provider I/O")
+            .expect("lookup");
+        assert!(known.is_some());
+
+        // The provider no longer lists the key, so it is refused once the refresh is in.
+        tokio::time::timeout(Duration::from_secs(1), started.notified())
+            .await
+            .expect("refresh started");
+        release.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while validator.key("known-key").await.expect("lookup").is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a withdrawn key is dropped after the refresh");
+    }
+
+    #[tokio::test]
+    async fn a_known_key_survives_an_outage_but_not_forever() {
+        let (validator, requests) = failing_validator().await;
+        cache_known_key(&validator, JWKS_TTL).await;
+        for _ in 0..3 {
+            assert!(validator.key("known-key").await.expect("lookup").is_some());
+        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while validator.cache.lock().await.last_failure.is_none() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the refresh fails");
+        assert!(validator.key("known-key").await.expect("lookup").is_some());
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+        let state = &mut *validator.cache.lock().await;
+        let later = state.cache.as_mut().expect("cache");
+        later.fetched_at -= JWKS_MAX_AGE - JWKS_TTL;
+        assert!(matches!(
+            inspect_key_state(state, "known-key", Instant::now()),
+            Some(Err(TokenError::ProviderUnavailable))
+        ));
     }
 
     #[test]

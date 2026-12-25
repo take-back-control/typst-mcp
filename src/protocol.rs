@@ -63,6 +63,8 @@ pub struct JobLimits {
     pub preview_max_px: u32,
     /// `RLIMIT_AS` for the worker process, in bytes.
     pub memory_bytes: u64,
+    /// `RLIMIT_CPU` for the worker process, in seconds.
+    pub cpu_seconds: u64,
 }
 
 impl Default for JobLimits {
@@ -76,6 +78,7 @@ impl Default for JobLimits {
             preview_scale_millis: 1000,
             preview_max_px: 2000,
             memory_bytes: 512 * 1024 * 1024,
+            cpu_seconds: 60,
         }
     }
 }

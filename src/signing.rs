@@ -65,9 +65,16 @@ impl Signer {
         BASE64URL.encode(&mac.finalize().into_bytes()[..SIGNATURE_BYTES])
     }
 
-    /// Mint a signature valid for `ttl_seconds` from now.
-    pub fn sign_for(&self, tenant: &TenantId, id: &str, ttl_seconds: u64) -> (String, u64) {
-        let expires_at = now() + ttl_seconds;
+    /// Mint a signature valid for `ttl_seconds` from now, but not past `not_after`, when
+    /// the document itself expires.
+    pub fn sign_for(
+        &self,
+        tenant: &TenantId,
+        id: &str,
+        ttl_seconds: u64,
+        not_after: u64,
+    ) -> (String, u64) {
+        let expires_at = now().saturating_add(ttl_seconds).min(not_after);
         (self.sign(tenant, id, expires_at), expires_at)
     }
 
@@ -140,7 +147,7 @@ mod tests {
     #[test]
     fn a_fresh_signature_verifies() {
         let s = signer();
-        let (sig, exp) = s.sign_for(&tenant(), "01JOB", 900);
+        let (sig, exp) = s.sign_for(&tenant(), "01JOB", 900, u64::MAX);
         assert_eq!(s.verify(&tenant(), "01JOB", exp, &sig), Ok(()));
     }
 
@@ -158,7 +165,7 @@ mod tests {
     #[test]
     fn tampering_with_any_field_invalidates_it() {
         let s = signer();
-        let (sig, exp) = s.sign_for(&tenant(), "01JOB", 900);
+        let (sig, exp) = s.sign_for(&tenant(), "01JOB", 900, u64::MAX);
         let other = TenantId::parse("fedcba9876543210").expect("valid");
 
         // A different tenant is the important one: it is what stops a leaked link from
@@ -184,7 +191,7 @@ mod tests {
 
     #[test]
     fn a_different_secret_does_not_verify() {
-        let (sig, exp) = signer().sign_for(&tenant(), "01JOB", 900);
+        let (sig, exp) = signer().sign_for(&tenant(), "01JOB", 900, u64::MAX);
         let other = Signer::new(b"a-completely-different-secret-value!!".to_vec());
         assert_eq!(
             other.verify(&tenant(), "01JOB", exp, &sig),
@@ -228,7 +235,7 @@ mod tests {
 
     #[test]
     fn signatures_are_url_safe() {
-        let (sig, _) = signer().sign_for(&tenant(), "01JOB", 900);
+        let (sig, _) = signer().sign_for(&tenant(), "01JOB", 900, u64::MAX);
         assert!(
             sig.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),

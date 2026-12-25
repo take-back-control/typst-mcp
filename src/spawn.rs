@@ -7,7 +7,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::sync::{Semaphore, TryAcquireError};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use crate::protocol::{Job, JobResult, read_frame, write_frame};
 
@@ -17,6 +17,12 @@ pub const WORKER_FLAG: &str = "--compile-worker";
 /// Operational controls that are safe and useful inside an isolated worker. Auth,
 /// signing, cloud, proxy and application configuration are deliberately absent.
 const WORKER_ENV_ALLOWLIST: &[&str] = &["RUST_BACKTRACE", "RUST_LIB_BACKTRACE"];
+
+/// Requests that may wait for a slot at once; each holds its own body in memory.
+const MAX_WAITING: usize = 32;
+
+/// The right to run one compile. Take it before loading or staging any input.
+pub type CompileSlot = OwnedSemaphorePermit;
 
 /// How the parent is configured.
 #[derive(Debug, Clone)]
@@ -71,21 +77,33 @@ pub enum SpawnError {
 pub struct CompileService {
     config: SpawnConfig,
     permits: Arc<Semaphore>,
+    waiting: Arc<Semaphore>,
 }
 
 impl CompileService {
     pub fn new(config: SpawnConfig) -> Self {
         let permits = Arc::new(Semaphore::new(config.max_concurrent));
-        Self { config, permits }
+        Self {
+            config,
+            permits,
+            waiting: Arc::new(Semaphore::new(MAX_WAITING)),
+        }
     }
 
-    /// Compile one job in a fresh process.
+    /// Wait for a slot, then compile one already staged job.
     pub async fn compile<J>(&self, job: &J) -> Result<JobResult, SpawnError>
     where
         J: AsRef<Job> + ?Sized,
     {
+        self.run(&self.slot().await?, job).await
+    }
+
+    /// Compile one job in a fresh process.
+    pub async fn run<J>(&self, _slot: &CompileSlot, job: &J) -> Result<JobResult, SpawnError>
+    where
+        J: AsRef<Job> + ?Sized,
+    {
         let job = job.as_ref();
-        let _permit = self.acquire().await?;
 
         let mut command = worker_command(&self.config.exe);
         command
@@ -166,12 +184,17 @@ impl CompileService {
         Ok(read_frame(out.as_slice())?)
     }
 
-    async fn acquire(&self) -> Result<tokio::sync::OwnedSemaphorePermit, SpawnError> {
+    /// Wait for the right to run one compile.
+    pub async fn slot(&self) -> Result<CompileSlot, SpawnError> {
         match Arc::clone(&self.permits).try_acquire_owned() {
             Ok(permit) => Ok(permit),
             Err(TryAcquireError::NoPermits) => {
                 // Wait briefly rather than rejecting on the first collision: bursts are
                 // normal, sustained overload is not.
+                let _place = self
+                    .waiting
+                    .try_acquire()
+                    .map_err(|_| SpawnError::Overloaded)?;
                 tokio::time::timeout(
                     self.config.queue_timeout,
                     Arc::clone(&self.permits).acquire_owned(),
@@ -209,6 +232,34 @@ fn describe(status: &std::process::ExitStatus) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_a_bounded_number_of_requests_wait_for_a_slot() {
+        let mut config = SpawnConfig::for_exe("unused");
+        config.max_concurrent = 1;
+        config.queue_timeout = Duration::from_secs(60);
+        let service = CompileService::new(config);
+        let slot = service.slot().await.expect("free slot");
+
+        let waiting: Vec<_> = (0..MAX_WAITING)
+            .map(|_| {
+                let service = service.clone();
+                tokio::spawn(async move { service.slot().await.map(drop) })
+            })
+            .collect();
+        while service.waiting.available_permits() > 0 {
+            tokio::task::yield_now().await;
+        }
+        assert!(matches!(service.slot().await, Err(SpawnError::Overloaded)));
+
+        drop(slot);
+        for request in waiting {
+            request
+                .await
+                .expect("join")
+                .expect("a waiting request gets its turn");
+        }
+    }
 
     #[cfg(unix)]
     #[tokio::test]

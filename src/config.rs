@@ -110,6 +110,9 @@ pub struct Config {
     pub preview_max_px: u32,
 
     pub limits: Limits,
+
+    /// JSON log lines rather than human-readable ones.
+    pub log_json: bool,
 }
 
 impl Config {
@@ -222,7 +225,10 @@ impl Config {
                     issuer: issuer.trim().trim_end_matches('/').to_owned(),
                     tenant_id: get("OIDC_TENANT_ID").filter(|v| !v.trim().is_empty()),
                     audience,
-                    scope: get("OIDC_SCOPE").unwrap_or_else(|| "render".into()),
+                    scope: get("OIDC_SCOPE")
+                        .map(|v| v.trim().to_owned())
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or_else(|| "render".into()),
                     extra_audiences,
                 })
             }
@@ -313,6 +319,8 @@ impl Config {
                 max_tenant_entries: number(get, "MAX_TENANT_ENTRIES", 10_000)?,
                 max_store_entries: number(get, "MAX_STORE_ENTRIES", 50_000)?,
             },
+
+            log_json: log_json(get)?,
         })
     }
 
@@ -361,6 +369,19 @@ fn secret(
         });
     }
     Ok(value.into_bytes())
+}
+
+fn log_json(get: &dyn Fn(&str) -> Option<String>) -> Result<bool, ConfigError> {
+    let value = get("LOG_FORMAT").unwrap_or_default();
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "json" => Ok(true),
+        "pretty" => Ok(false),
+        _ => Err(ConfigError::Invalid {
+            name: "LOG_FORMAT",
+            value,
+            expected: "log format; use `json` or `pretty`",
+        }),
+    }
 }
 
 fn path(get: &dyn Fn(&str) -> Option<String>, name: &str, default: &str) -> PathBuf {
@@ -541,6 +562,28 @@ mod tests {
         assert_eq!(config.preview_max_px, 2000);
         assert_eq!(config.limits.output_ttl, Duration::from_secs(2 * 60 * 60));
         assert!(config.oidc.is_none());
+    }
+
+    #[test]
+    fn the_log_format_is_json_unless_set_and_a_typo_is_refused() {
+        let json = |value| load(&[("LOG_FORMAT", value)]).map(|config| config.log_json);
+        assert_eq!(load(&[]).map(|config| config.log_json), Ok(true));
+        assert_eq!(json(" "), Ok(true));
+        assert_eq!(json("JSON"), Ok(true));
+        assert_eq!(json("pretty"), Ok(false));
+        let err = json("prety").expect_err("must fail");
+        assert!(err.to_string().contains("TYPST_MCP_LOG_FORMAT"), "{err}");
+    }
+
+    #[test]
+    fn a_blank_scope_means_the_default() {
+        let config = load(&[
+            ("OIDC_ISSUER", "https://id.example.com"),
+            ("OIDC_AUDIENCE", "api://typst-mcp"),
+            ("OIDC_SCOPE", " "),
+        ])
+        .expect("loads");
+        assert_eq!(config.oidc.expect("oidc").scope, "render");
     }
 
     #[test]

@@ -88,6 +88,22 @@ impl Diagnostic {
     }
 }
 
+/// Most diagnostics reported for one compile. A document can produce one per loop step.
+const MAX_DIAGNOSTICS: usize = 50;
+
+/// Keep the first [`MAX_DIAGNOSTICS`] and say how many were left out.
+pub fn cap(mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let omitted = diagnostics.len().saturating_sub(MAX_DIAGNOSTICS);
+    if omitted > 0 {
+        diagnostics.truncate(MAX_DIAGNOSTICS);
+        diagnostics.push(Diagnostic::bare(
+            Severity::Warning,
+            format!("{omitted} more diagnostics omitted"),
+        ));
+    }
+    diagnostics
+}
+
 /// Convert a batch, preserving order.
 pub fn collect(world: &dyn World, diags: &[SourceDiagnostic]) -> Vec<Diagnostic> {
     diags

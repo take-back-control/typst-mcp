@@ -45,6 +45,8 @@ shared one can run the test binary of another copy.
 - `write_frame` and `read_frame` enforce the same `MAX_FRAME_BYTES`.
 - Check duplicates, count and total size of an asset list from metadata before reading
   the first asset into the server.
+- Take the compile slot before loading or staging any file: a waiting request must not
+  hold a bundle in memory or on disk.
 - Limit decompressed archive bytes including tar metadata, and the number and size of
   schema errors. Uploaded schemas are compiled only in the worker: `$ref` fan-out can
   make a small one run very long.
@@ -59,6 +61,7 @@ shared one can run the test binary of another copy.
   literals. Bare identifiers come from the template author's allowlist.
 - Every store lookup takes `(tenant, id)`. Store ids are random, not content hashes: a
   hash would show that two tenants hold the same file.
+- Lists are built from `Entry` metadata, never from stored files.
 - Quota check, write and accounting happen under one lock. Entry counts are capped too.
 - A private template answers exactly like a missing one: `templates::Catalog` handles
   every lookup, and metrics and audit get `private` instead of the name.
@@ -93,6 +96,7 @@ shared one can run the test binary of another copy.
 - A signed link works while the provider is down.
 - `rmcp` builds one service per session. Read the caller from each request's
   `RequestContext.extensions`, never from the service.
+- axum's `DefaultBodyLimit` does not reach the nested `/mcp` service; `rmcp` has its own limit.
 - `rmcp` does not limit sessions; `session.rs` does.
 - Keep `#[tool_handler(router = self.tool_router)]`; the default rebuilds the tool list
   on every call.
