@@ -28,7 +28,7 @@ use crate::auth::Authenticated;
 use crate::bundle::BundleFile;
 use crate::config::Config;
 use crate::error::ApiError;
-use crate::missing::missing_arguments;
+use crate::missing::{missing_arguments, short_errors};
 use crate::principal::TenantId;
 use crate::render::{InputFile, RenderRequest, RenderService};
 use crate::templates::Template;
@@ -567,7 +567,7 @@ impl ServerHandler for TypstMcp {
             return Ok(answer.into());
         }
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        self.tool_router.call(call).await
+        short_errors(self.tool_router.call(call).await)
     }
 
     async fn list_resources(

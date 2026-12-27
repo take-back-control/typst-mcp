@@ -7,6 +7,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 ### Fixed
 
 - An SVG nested thousands of levels deep gets a compile error instead of an internal error (roxmltree 0.21.3).
+- An error no longer repeats an oversized argument in full.
 
 ## [0.6.0] - 2026-12-27
 
