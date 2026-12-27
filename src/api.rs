@@ -103,7 +103,7 @@ pub fn router(state: AppState) -> axum::Router {
         )
         // Outside the bearer layer on purpose: this route accepts either a credential
         // or a signature, and does its own check as its first action.
-        .route("/files/{tenant}/{job}/{name}", get(download))
+        .route("/files/{tenant}/{job}/{name}", get(download).layer(axum::middleware::from_fn(crate::error_page::readable)))
         .nest("/api/v1", protected)
         .with_state(state.clone());
 
@@ -119,6 +119,7 @@ pub fn router(state: AppState) -> axum::Router {
                         post(oauth_proxy::token)
                             .layer(DefaultBodyLimit::max(MAX_OAUTH_REQUEST_BYTES)),
                     )
+                    .layer(axum::middleware::from_fn(crate::error_page::readable))
                     .with_state(OAuthProxyState::new(
                         &oidc.issuer,
                         &state.config.public_url,

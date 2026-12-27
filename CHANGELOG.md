@@ -10,6 +10,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 - `TYPST_MCP_READ_ONLY`, `TYPST_MCP_TOOLS` and `TYPST_MCP_DISABLED_TOOLS` choose which MCP tools the server offers.
 - `--check-config` checks the settings and prints which tools are on, without starting the server.
 - The server's address shows a page with instructions for connecting when opened in a browser.
+- A sign-in error or an expired file link shows a readable page in a browser. Apps get the same answer as before.
 
 ### Changed
 
