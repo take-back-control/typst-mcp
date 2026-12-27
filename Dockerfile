@@ -36,6 +36,7 @@ RUN mkdir src && \
 
 # Now the real source.
 COPY src ./src
+COPY ui ./ui
 RUN cargo build --release --locked
 
 # Distroless runtime: no shell, no apt, no package manager.

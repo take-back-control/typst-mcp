@@ -18,6 +18,7 @@ use thiserror::Error;
 use crate::oauth_redirect;
 use crate::principal::{ApiKeyConfigError, ApiKeys, TenantId};
 use crate::store::Limits;
+use crate::tool_access::ToolAccess;
 
 /// Prefix for every variable this reads.
 const PREFIX: &str = "TYPST_MCP_";
@@ -41,6 +42,8 @@ pub enum ConfigError {
         value: String,
         expected: &'static str,
     },
+    #[error("{0}")]
+    ToolAccess(String),
     #[error("POD_IP={0:?} is not a valid IP address")]
     PodIp(String),
     #[error("{PREFIX}API_KEYS: {0}")]
@@ -95,6 +98,9 @@ pub struct Config {
     /// A request with no `Origin` header is never refused on this ground.
     pub allowed_origins: Option<Vec<String>>,
 
+    /// Which MCP tools are offered. See [`crate::tool_access`].
+    pub tool_access: ToolAccess,
+
     /// The binary to spawn for compiles. `None` re-execs this process, which is
     /// correct in production but wrong inside a test harness, where `current_exe()`
     /// is libtest rather than the server.
@@ -144,10 +150,13 @@ impl Config {
 
     /// Read from the process environment.
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_source(&|name| match name {
+        let mut config = Self::from_source(&|name| match name {
             "POD_IP" => std::env::var(name).ok(),
             _ => std::env::var(format!("{PREFIX}{name}")).ok(),
-        })
+        })?;
+        config.tool_access =
+            ToolAccess::from_env().map_err(|error| ConfigError::ToolAccess(error.to_string()))?;
+        Ok(config)
     }
 
     /// Read from an arbitrary source, so this is testable without touching the
@@ -276,6 +285,7 @@ impl Config {
 
         Ok(Self {
             allowed_origins,
+            tool_access: ToolAccess::default(),
             public_url,
             bind_addr: parse(get, "BIND_ADDR", "0.0.0.0:3000", "socket address")?,
             metrics_bind_addr: metrics_bind_addr(get)?,
@@ -909,5 +919,32 @@ mod tests {
                 "{value:?} must be refused"
             );
         }
+    }
+
+    /// Every setting in the code is in the README table, and the other way round.
+    #[test]
+    fn the_readme_lists_every_setting() {
+        let code = include_str!("config.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or_default();
+        let mut in_code: Vec<&str> = code
+            .split('"')
+            .chain(include_str!("tool_access.rs").split('"'))
+            .map(|text| text.strip_prefix(PREFIX).unwrap_or(text))
+            .filter(|text| {
+                text.len() > 3 && text.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
+            })
+            .filter(|name| *name != "POD_IP" && *name != PREFIX)
+            .collect();
+        in_code.sort_unstable();
+        in_code.dedup();
+        let mut in_readme: Vec<&str> = include_str!("../README.md")
+            .lines()
+            .filter_map(|line| line.strip_prefix("| `TYPST_MCP_")?.split_once('`'))
+            .map(|(name, _)| name)
+            .collect();
+        in_readme.sort_unstable();
+        assert_eq!(in_code, in_readme);
     }
 }

@@ -31,6 +31,8 @@ use crate::error::ApiError;
 use crate::principal::TenantId;
 use crate::render::{InputFile, RenderRequest, RenderService};
 use crate::templates::Template;
+use crate::tool_access::ToolAccess;
+use crate::views;
 
 /// The protocol revision this server speaks.
 ///
@@ -150,17 +152,38 @@ pub struct LinkArgs {
 pub struct TypstMcp {
     render: Arc<RenderService>,
     config: Arc<Config>,
-    tool_router: ToolRouter<TypstMcp>,
+    tool_router: Arc<ToolRouter<TypstMcp>>,
 }
 
 #[tool_router]
 impl TypstMcp {
-    pub fn new(render: Arc<RenderService>, config: Arc<Config>) -> Self {
+    pub fn new(
+        render: Arc<RenderService>,
+        config: Arc<Config>,
+        tool_router: Arc<ToolRouter<Self>>,
+    ) -> Self {
         Self {
             render,
             config,
-            tool_router: Self::tool_router(),
+            tool_router,
         }
+    }
+
+    /// The tools the operator left on, each with its view.
+    pub fn router(access: &ToolAccess) -> anyhow::Result<ToolRouter<Self>> {
+        let mut router = Self::tool_router();
+        for name in access.switched_off(&router.list_all())? {
+            router.remove_route(&name);
+        }
+        for route in router.map.values_mut() {
+            views::attach(&mut route.attr);
+        }
+        Ok(router)
+    }
+
+    #[cfg(test)]
+    pub fn all_tools() -> Vec<rmcp::model::Tool> {
+        Self::tool_router().list_all()
     }
 
     /// The calling tenant for this request.
@@ -529,8 +552,31 @@ impl TypstMcp {
 // which would rebuild the whole tool list on every single call.
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TypstMcp {
+    async fn list_resources(
+        &self,
+        _: Option<rmcp::model::PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListResourcesResult, McpError> {
+        Ok(rmcp::model::ListResourcesResult::with_all_items(
+            views::list(),
+        ))
+    }
+
+    async fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, McpError> {
+        Ok(rmcp::model::ReadResourceResult::new(vec![views::read(&request.uri)?]).into())
+    }
+
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let mut capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .build();
+        capabilities.extensions = Some(views::extensions());
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::from_build_env())
             .with_protocol_version(PROTOCOL)
             .with_instructions(

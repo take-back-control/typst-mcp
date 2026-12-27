@@ -8,6 +8,7 @@ use tokio::net::TcpListener;
 use crate::api::{AppState, router};
 use crate::auth::{ApiKeyAuth, OidcAuth};
 use crate::config::Config;
+use crate::mcp::TypstMcp;
 use crate::metrics::Metrics;
 use crate::render::RenderService;
 use crate::signing::Signer;
@@ -62,6 +63,7 @@ impl Server {
             ),
             render,
             metrics,
+            tools: Arc::new(TypstMcp::router(&config.tool_access)?),
             config,
         };
 
@@ -102,11 +104,14 @@ impl Server {
                 |response: &axum::http::Response<axum::body::Body>,
                  latency: Duration,
                  _: &tracing::Span| {
-                    tracing::info!(
-                        status = response.status().as_u16(),
-                        latency_ms = latency.as_millis(),
-                        "handled"
-                    );
+                    let status = response.status().as_u16();
+                    let latency_ms = latency.as_millis();
+                    // Clients without a login knock all day; a metric counts them.
+                    if status == 401 {
+                        tracing::debug!(status, latency_ms, "handled");
+                    } else {
+                        tracing::info!(status, latency_ms, "handled");
+                    }
                 },
             );
         self.router().layer(access_log)

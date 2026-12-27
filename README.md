@@ -86,6 +86,11 @@ The server stores rendered output, uploaded assets and uploaded templates in
 `TYPST_MCP_DATA_DIR`, partitioned per caller (tenant) and expired by TTL. It
 stores no tokens.
 
+Clients that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)
+show the rendered pages with a button that opens the PDF, or the compiler's errors with
+their place. The view is a static page without network access; other clients get the same
+result as before.
+
 ## Configuration
 
 Variables are prefixed `TYPST_MCP_`, except the last two and `POD_IP`. The process refuses to start if a
@@ -105,6 +110,9 @@ OIDC is configured.
 | `TYPST_MCP_OAUTH_REDIRECT_URIS` | with DCR | — | Client redirect URIs, comma-separated, e.g. `https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,http://localhost/callback`. Matched exactly, except that the port of an `http` loopback entry is ignored; `http` only on loopback. |
 | `TYPST_MCP_API_KEYS` | one door | — | `name:secret,…` for `/api/v1`; secrets at least 32 bytes, unique labels. |
 | `TYPST_MCP_ALLOWED_ORIGINS` | no | public origin plus loopback | Browser origins `/mcp` accepts (scheme required, `:*` any port, `null` allowed). Replaces the default. |
+| `TYPST_MCP_READ_ONLY` | no | `false` | `true` offers only the MCP tools that change nothing, so no rendering. |
+| `TYPST_MCP_TOOLS` | no | all | Comma-separated MCP tools to offer; `*` stands for any text, as in `typst_template*`. |
+| `TYPST_MCP_DISABLED_TOOLS` | no | none | Comma-separated MCP tools to switch off, also with `*`. Wins over the two settings above. A name that matches no tool stops startup. |
 | `TYPST_MCP_BIND_ADDR` | no | `0.0.0.0:3000` | Listener. |
 | `TYPST_MCP_METRICS_BIND_ADDR` | no | `127.0.0.1:9090`, or `$POD_IP:9090` | Separate listener serving only `GET /metrics`, without authentication. |
 | `POD_IP` | no | — | Used for the metrics listener when `TYPST_MCP_METRICS_BIND_ADDR` is unset. |
@@ -133,6 +141,15 @@ OIDC is configured.
 | `TYPST_MCP_MAX_STORE_ENTRIES` | no | `50000` | Entries overall. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | no | — | Enables OTLP/gRPC trace export. An `https` collector needs a certificate from a public CA. |
 | `OTEL_SERVICE_NAME` | no | `typst-mcp` | Service name for traces. |
+
+An MCP tool that is switched off is missing from the list and refused when called. The
+REST API is not affected.
+
+To check your settings without starting the server:
+
+```sh
+docker run --rm --env-file .env ghcr.io/take-back-control/typst-mcp:latest --check-config
+```
 
 ## Security
 

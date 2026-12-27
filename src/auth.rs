@@ -248,7 +248,9 @@ pub fn unauthorized(error: AuthError, challenge: &str) -> Response {
     crate::error::ApiError::auth(error, challenge).into_response()
 }
 
-/// One WARN line per rejected request, with fixed fields only.
+/// One line per rejected request, with fixed fields only. WARN, except for a request
+/// without any credential: that is how every client starts its login, so it is DEBUG
+/// and only counted (`typst_mcp_auth_failures_total`).
 ///
 /// Status, method, which door (`path_class`, never the path itself) and a reason
 /// code. No header value, credential, query string, claim or session id: the line
@@ -257,13 +259,14 @@ pub fn unauthorized(error: AuthError, challenge: &str) -> Response {
 /// for a misconfigured audience or tenant is logged by the validator, once the
 /// token's signature has been verified.
 fn log_rejection(error: AuthError, request: &Request, path_class: &'static str) {
-    tracing::warn!(
-        status = error.status().as_u16(),
-        method = method_class(request.method()),
-        path_class,
-        reason = error.metric_reason(),
-        "rejected request"
-    );
+    let status = error.status().as_u16();
+    let method = method_class(request.method());
+    let reason = error.metric_reason();
+    if reason == "missing" {
+        tracing::debug!(status, method, path_class, reason, "rejected request");
+    } else {
+        tracing::warn!(status, method, path_class, reason, "rejected request");
+    }
 }
 
 /// The request method, or `OTHER` for an extension method a client made up.

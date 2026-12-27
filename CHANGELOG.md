@@ -2,6 +2,21 @@
 
 All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Rendered pages, compile errors and a button for the PDF appear in clients that support MCP Apps. Other clients get the same result as before.
+- `TYPST_MCP_READ_ONLY`, `TYPST_MCP_TOOLS` and `TYPST_MCP_DISABLED_TOOLS` choose which MCP tools the server offers.
+- `--check-config` checks the settings and prints which tools are on, without starting the server.
+- The server's address shows a page with instructions for connecting when opened in a browser.
+
+### Changed
+
+- An unknown command-line option stops the start.
+- A new session no longer builds the tool list again.
+- Requests without any login are logged at debug level. `typst_mcp_auth_failures_total` still counts them. A wrong login is still a warning.
+
 ## [0.5.0] - 2026-12-25
 
 ### Changed

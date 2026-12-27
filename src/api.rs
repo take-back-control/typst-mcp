@@ -8,18 +8,21 @@ use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use rmcp::handler::server::router::tool::ToolRouter;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{ApiKeyAuth, AuthError, Authenticated, OidcAuth, unauthorized};
 use crate::bundle::BundleError;
 use crate::config::Config;
 use crate::error::ApiError;
+use crate::mcp::TypstMcp;
 use crate::metrics::Metrics;
 use crate::oauth_metadata::{authorization_server_metadata, protected_resource_metadata, register};
 use crate::oauth_proxy::{self, OAuthClientConfig, OAuthProxyState};
 use crate::principal::TenantId;
 use crate::render::{DOCUMENT_NAME, RenderRequest, RenderService};
 use crate::signing::SignatureError;
+use crate::start_page::StartPage;
 use crate::store::{AssetRole, Entry, Kind, Meta};
 use crate::templates::{Summary, Template, TemplateKind};
 
@@ -34,6 +37,7 @@ pub struct AppState {
     pub metrics: Arc<Metrics>,
     pub api_key_auth: ApiKeyAuth,
     pub oidc_auth: OidcAuth,
+    pub tools: Arc<ToolRouter<TypstMcp>>,
 }
 
 /// Build the router.
@@ -129,7 +133,10 @@ pub fn router(state: AppState) -> axum::Router {
                     )),
             );
         }
-        app = app.merge(mcp_router(state));
+        let start_page = StartPage::new(&state.config.mcp_resource_url());
+        app = app
+            .route("/", get(crate::start_page::show).with_state(start_page))
+            .merge(mcp_router(state));
     }
     app
 }
@@ -148,6 +155,7 @@ fn mcp_router(state: AppState) -> axum::Router {
 
     let render = Arc::clone(&state.render);
     let config = Arc::clone(&state.config);
+    let tools = Arc::clone(&state.tools);
 
     // rmcp defends against DNS rebinding by refusing any `Host` it does not know,
     // and its default list is loopback only — `localhost`, `127.0.0.1`, `::1`. That
@@ -174,9 +182,10 @@ fn mcp_router(state: AppState) -> axum::Router {
 
     let service = StreamableHttpService::new(
         move || {
-            Ok(crate::mcp::TypstMcp::new(
+            Ok(TypstMcp::new(
                 Arc::clone(&render),
                 Arc::clone(&config),
+                Arc::clone(&tools),
             ))
         },
         crate::session::CappedSessionManager::new(state.config.max_mcp_sessions).into(),
