@@ -50,7 +50,7 @@ rlimit = "0.10"
 # --- MCP ---
 # The protocol version is set explicitly to V_2026_07_28 in src/mcp.rs. rmcp 3.9's LATEST is that same
 # revision; the explicit pin keeps a later bump from changing what is negotiated.
-rmcp = { version = "3.9", features = [
+rmcp = { version = "3.17", features = [
     "server",
     "macros",
     "schemars",

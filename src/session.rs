@@ -41,8 +41,11 @@ pub struct CappedSessionManager {
 
 impl CappedSessionManager {
     pub fn new(max_sessions: usize) -> Self {
+        let mut inner = LocalSessionManager::default();
+        // The default keeps every finished answer in memory for a minute.
+        inner.session_config.completed_cache_ttl = std::time::Duration::ZERO;
         Self {
-            inner: LocalSessionManager::default(),
+            inner,
             max_sessions,
             owners: tokio::sync::Mutex::default(),
         }
