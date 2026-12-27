@@ -28,6 +28,7 @@ pub mod oauth_metadata;
 pub mod oauth_proxy;
 pub mod oauth_redirect;
 pub mod oidc;
+mod pictures;
 pub mod principal;
 pub mod protocol;
 pub mod render;

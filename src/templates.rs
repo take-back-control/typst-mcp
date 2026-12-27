@@ -33,6 +33,9 @@ pub const GENERATED_BODY: &str = "__body.typ";
 /// Where the schema for `data.json` is mounted.
 pub const GENERATED_SCHEMA: &str = "__schema.json";
 
+/// The note about data fields that the template has no argument for.
+pub const GENERATED_UNUSED: &str = "__unused.txt";
+
 /// What the body file is called when we report a diagnostic in it.
 pub const BODY_DISPLAY_NAME: &str = "body.typ";
 
@@ -43,8 +46,8 @@ pub const STORED_ARCHIVE: &str = "template.tar";
 pub(crate) const RESERVED_PREFIX: &str = "__";
 const MAX_ARCHIVE_OVERHEAD_BYTES: usize = 256 * 1024;
 const MAX_SCHEMA_ERRORS: usize = 16;
-/// A longer schema error names its value only as `value`.
-const MAX_SCHEMA_ERROR_BYTES: usize = 300;
+/// A longer value is named only as `value` in a schema error.
+const MAX_REFUSED_VALUE_BYTES: usize = 200;
 const MAX_SCHEMA_DIAGNOSTIC_BYTES: usize = 8 * 1024;
 
 struct BoundedReader<R> {
@@ -750,6 +753,10 @@ impl Template {
             serde_json::to_string(data).unwrap_or_else(|_| "{}".into()),
         ));
 
+        if let Some(note) = self.unused_fields(data) {
+            files.push(BundleFile::text(GENERATED_UNUSED, note));
+        }
+
         if let Some(schema) = &self.schema_json {
             files.push(BundleFile::text(GENERATED_SCHEMA, schema.clone()));
         }
@@ -834,39 +841,47 @@ impl Template {
         Err(TemplateError::BadData(message.value))
     }
 
-    fn reads_data_file(&self) -> bool {
-        self.files.iter().any(
-            |file| matches!(&file.content, FileContent::Text(text) if text.contains("data.json")),
-        )
-    }
-
-    /// Names the keys of `data` that the template does not know, with those it does.
+    /// Names the keys of `data` that the schema refuses, with those it allows.
     fn unknown_fields(&self, data: &serde_json::Value) -> Option<String> {
-        let open = self.schema.as_ref().map_or_else(
-            // Without a schema, a template may read other keys from the file itself.
-            || self.reads_data_file(),
-            |schema| {
-                schema["additionalProperties"] != false || schema.get("patternProperties").is_some()
-            },
-        );
-        if open {
+        let schema = self.schema.as_ref()?;
+        if schema["additionalProperties"] != false || schema.get("patternProperties").is_some() {
             return None;
         }
+        self.fields_without_use(data)
+            .map(|(unknown, allowed)| format!("unknown field {unknown}; allowed: {allowed}"))
+    }
+
+    /// For a template without a schema: a note about fields it has no argument
+    /// for. Only the compile shows whether it reads them from the data file.
+    fn unused_fields(&self, data: &serde_json::Value) -> Option<String> {
+        if self.schema.is_some() {
+            return None;
+        }
+        self.fields_without_use(data).map(|(unknown, allowed)| {
+            let has = if allowed.is_empty() {
+                "it has none".to_owned()
+            } else {
+                format!("it has {allowed}")
+            };
+            format!("the template does not use the data field {unknown}; {has}")
+        })
+    }
+
+    /// The keys of `data` that the template does not name, and those it does.
+    fn fields_without_use(&self, data: &serde_json::Value) -> Option<(String, String)> {
         let allowed = self.data_fields();
         let unknown: Vec<String> = data
             .as_object()?
-            .keys()
-            .filter(|key| !allowed.contains(key.as_str()))
+            .iter()
+            .filter(|(key, value)| {
+                !allowed.contains(key.as_str()) && (self.schema.is_some() || !value.is_null())
+            })
             .take(MAX_SCHEMA_ERRORS)
-            .map(|key| format!("`{key:.64}`"))
+            .map(|(key, _)| format!("`{key:.64}`"))
             .collect();
         (!unknown.is_empty()).then(|| {
             let allowed: Vec<&str> = allowed.into_iter().collect();
-            format!(
-                "unknown field {}; allowed: {}",
-                unknown.join(", "),
-                allowed.join(", ")
-            )
+            (unknown.join(", "), allowed.join(", "))
         })
     }
 
@@ -914,11 +929,10 @@ pub fn check_schema(
             let _ = write!(message, "{path}: ");
         }
         // It repeats the refused value, which can hide the reason.
-        let text = error.to_string();
-        let _ = if text.len() > MAX_SCHEMA_ERROR_BYTES {
+        let _ = if error.instance().to_string().len() > MAX_REFUSED_VALUE_BYTES {
             write!(message, "{}", error.masked())
         } else {
-            message.write_str(&text)
+            write!(message, "{error}")
         };
         if message.remaining == 0 {
             break;
@@ -1584,22 +1598,23 @@ type = "strings"
             "{}",
             problems(&template)
         );
-        // Without a schema the arguments are all there is, unless a file reads the data.
+        // Without a schema only the compile shows whether a file reads it.
         template.schema = None;
-        assert!(
-            problems(&template)
-                .contains("unknown field `to`; allowed: address, date, theme, title"),
-            "{}",
-            problems(&template)
+        assert!(!problems(&template).contains("unknown field"));
+        assert_eq!(
+            template.unused_fields(&serde_json::json!({ "to": "x", "note": null })),
+            Some(
+                "the template does not use the data field `to`; \
+                 it has address, date, theme, title"
+                    .to_owned()
+            )
         );
-        let mut reading = template.clone();
-        reading
-            .files
-            .push(BundleFile::text("more.typ", "#json(\"data.json\")"));
-        assert!(!problems(&reading).contains("unknown field"));
+        assert_eq!(
+            template.unused_fields(&serde_json::json!({ "title": "x" })),
+            None
+        );
         let long = serde_json::json!({ "x".repeat(100_000): 1 });
-        let error = template.generate_main(&long).expect_err("must refuse");
-        assert!(error.to_string().len() < 300);
+        assert!(template.unused_fields(&long).unwrap().len() < 300);
     }
 
     #[test]

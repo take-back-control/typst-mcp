@@ -43,7 +43,9 @@ tokio = { version = "1.41", features = [
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 base64 = "0.22"
-# The version and formats that Typst reads pictures with.
+# --- what is inside an SVG, in the versions that Typst uses ---
+data-url = "0.3"
+roxmltree = "0.21"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 # --- per-compile address-space cap, imposed by the worker on itself ---

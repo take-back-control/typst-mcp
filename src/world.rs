@@ -10,9 +10,9 @@
 //! lazy disk reads part-way through a compile, and no question about what a `World`
 //! method might touch while the compiler holds it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use typst::LibraryExt;
@@ -33,7 +33,8 @@ pub struct BundleWorld {
     main: FileId,
     sources: HashMap<FileId, Source>,
     files: HashMap<FileId, Bytes>,
-    svgs: Vec<(String, String)>,
+    /// What the document read, apart from its sources.
+    read: Mutex<HashSet<FileId>>,
     today: Option<Datetime>,
 }
 
@@ -57,7 +58,6 @@ impl BundleWorld {
 
         let mut sources = HashMap::new();
         let mut files = HashMap::new();
-        let mut svgs = Vec::new();
 
         for (path, content) in bundle.files() {
             let id = project_file(path)?;
@@ -65,12 +65,10 @@ impl BundleWorld {
             // a large JSON as markup would be pure waste, and `source()` on a non-Typst
             // file is a caller mistake worth reporting as such.
             files.insert(id, Bytes::new(content.as_bytes().to_vec()));
-            if let FileContent::Text(text) = content {
-                if path.ends_with(".typ") {
-                    sources.insert(id, Source::new(id, text.clone()));
-                } else if path.to_ascii_lowercase().ends_with(".svg") {
-                    svgs.push((path.to_owned(), text.clone()));
-                }
+            if let FileContent::Text(text) = content
+                && path.ends_with(".typ")
+            {
+                sources.insert(id, Source::new(id, text.clone()));
             }
         }
 
@@ -80,16 +78,27 @@ impl BundleWorld {
             main: project_file(bundle.main())?,
             sources,
             files,
-            svgs,
+            read: Mutex::default(),
             today,
         })
     }
 
-    /// The path and text of every SVG file.
-    pub fn svg_files(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.svgs
+    /// The path and content of every file that the document read, by path.
+    pub fn files_read(&self) -> Vec<(&str, &[u8])> {
+        let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut files: Vec<_> = read
             .iter()
-            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .filter_map(|id| self.files.get_key_value(id))
+            .map(|(id, content)| (id.vpath().get_without_slash(), content.as_slice()))
+            .collect();
+        files.sort_unstable();
+        files
+    }
+
+    /// The text of a file of the bundle, whether the document read it or not.
+    pub fn text(&self, path: &str) -> Option<&str> {
+        let id = project_file(path).ok()?;
+        std::str::from_utf8(self.files.get(&id)?).ok()
     }
 
     /// The entrypoint's id, for callers that need to resolve spans against it.
@@ -159,6 +168,10 @@ impl World for BundleWorld {
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
+        self.read
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id);
         self.files
             .get(&id)
             .cloned()

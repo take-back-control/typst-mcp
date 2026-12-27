@@ -3,8 +3,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use thiserror::Error;
 use typst::utils::Scalar;
 use typst_layout::PagedDocument;
@@ -17,6 +15,7 @@ use typst_render::RenderOptions;
 use crate::bundle::Bundle;
 use crate::diagnostics::{self, Diagnostic, Severity};
 use crate::fonts::FontLibrary;
+use crate::templates::GENERATED_UNUSED;
 use crate::world::{BundleWorld, WorldError, utc_today};
 
 /// How many memoisation generations to keep between compiles.
@@ -192,6 +191,7 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
 
     // First, so that a flood of other warnings cannot cut it off.
     warnings.splice(0..0, unreadable_pictures(world));
+    warnings.splice(0..0, unused_fields(world));
     warnings.splice(0..0, missing_glyphs(&document));
 
     // Everything past here can still fail, and the warnings gathered above have to
@@ -210,8 +210,11 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
 /// library leaves such a picture out without a word.
 fn unreadable_pictures(world: &BundleWorld) -> Option<Diagnostic> {
     let broken: Vec<String> = world
-        .svg_files()
-        .filter(|(_, svg)| embedded_pictures(svg).any(|data| !is_picture(data)))
+        .files_read()
+        .into_iter()
+        .filter_map(|(path, content)| Some((path, std::str::from_utf8(content).ok()?)))
+        .filter(|(_, text)| text.contains("<svg") || text.contains(":svg"))
+        .filter(|(_, svg)| crate::pictures::has_unreadable(svg))
         .map(|(path, _)| format!("`{path}`"))
         .take(5)
         .collect();
@@ -219,38 +222,23 @@ fn unreadable_pictures(world: &BundleWorld) -> Option<Diagnostic> {
         Diagnostic::bare(
             Severity::Warning,
             format!(
-                "a picture inside {} cannot be read and is missing in the document; it must be a \
-                 whole PNG, JPEG, GIF or WebP file as `data:image/png;base64,...`",
+                "a picture inside {} cannot be read and may be missing in the document; it must \
+                 be a PNG, JPEG, GIF, WebP or SVG file whose `data:` address names that type",
                 broken.join(", ")
             ),
         )
     })
 }
 
-/// The media type and data of every `href="data:..."`.
-fn embedded_pictures(svg: &str) -> impl Iterator<Item = &str> {
-    svg.split("href=").skip(1).filter_map(|rest| {
-        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        rest[1..]
-            .split(quote)
-            .next()?
-            .trim_start()
-            .strip_prefix("data:")
-    })
-}
-
-fn is_picture(data: &str) -> bool {
-    let Some((kind, data)) = data.split_once(',') else {
-        return false;
-    };
-    // Nested SVG and percent-encoded data are left to the SVG library.
-    if kind.contains("svg") || !kind.contains("base64") {
-        return true;
-    }
-    let data: String = data.split_ascii_whitespace().collect();
-    STANDARD
-        .decode(data)
-        .is_ok_and(|bytes| image::load_from_memory(&bytes).is_ok())
+/// The note about data fields that the template has no argument for, unless
+/// the document read them from the data file itself.
+fn unused_fields(world: &BundleWorld) -> Option<Diagnostic> {
+    let note = world.text(GENERATED_UNUSED)?;
+    let read = world
+        .files_read()
+        .iter()
+        .any(|(path, _)| *path == "data.json");
+    (!read).then(|| Diagnostic::bare(Severity::Warning, note))
 }
 
 /// Most characters named in the warning about missing glyphs.
@@ -502,41 +490,24 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_picture_in_an_svg_is_reported() {
-        let encode = |bytes: &[u8]| STANDARD.encode(bytes);
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::new_rgb8(40, 40)
-            .write_to(&mut png, image::ImageFormat::Png)
-            .expect("encodes");
-        let png = png.into_inner();
-        let whole = encode(&png);
-        for (data, readable) in [
-            (whole.clone(), true),
-            (format!("{}\n  {}", &whole[..20], &whole[20..]), true),
-            (encode(&png[4..]), false),
-            (encode(b"II*\0 no picture"), false),
-            ("no base64!".to_owned(), false),
+    fn an_unreadable_picture_in_an_svg_is_reported_if_the_svg_is_used() {
+        const SVG: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'>\
+             <image width='40' height='40' href='data:image/png;base64,SUkqAA=='/></svg>";
+        for (main, reported) in [
+            ("#image(\"logo.xml\", format: \"svg\")", true),
+            ("No picture.", false),
         ] {
-            let svg = format!(
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\
-                 <image width=\"40\" height=\"40\" href=\"data:image/png;base64,{data}\"/></svg>"
-            );
-            let bundle = Bundle::new(
-                "main.typ",
-                vec![
-                    BundleFile::text("main.typ", "#image(\"logo.svg\")"),
-                    BundleFile::text("logo.svg", svg),
-                ],
-                BTreeMap::new(),
-                1 << 20,
-            )
-            .expect("valid bundle");
+            let files = vec![
+                BundleFile::text("main.typ", main),
+                BundleFile::text("logo.xml", SVG),
+            ];
+            let bundle = Bundle::new("main.typ", files, BTreeMap::new(), 1 << 20).expect("valid");
             let found = compile(&bundle, fonts(), &CompileOptions::default())
                 .expect("compiles")
                 .diagnostics;
-            assert_eq!(found.is_empty(), readable, "{data}: {found:?}");
+            assert_eq!(found.len(), usize::from(reported), "{found:?}");
             assert!(
-                readable || found[0].message.contains("`logo.svg`"),
+                !reported || found[0].message.contains("`logo.xml`"),
                 "{found:?}"
             );
         }

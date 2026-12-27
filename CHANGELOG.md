@@ -7,12 +7,12 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 ### Changed
 
 - A call that lacks fields inside an object or a list is told all of them at once.
-- An uploaded template without a schema refuses data fields it does not have. Before, a misspelt one was dropped and the document showed the default.
+- A template without a schema warns about data fields that it does not use. Before, a misspelt one was dropped without a word.
 
 ### Fixed
 
-- A picture inside an SVG that cannot be read is reported with its file. Before, it was missing in the document without a word.
-- `documentation`: long words in tables are hyphenated instead of printed over each other.
+- A warning names an SVG with a picture inside that cannot be read. Before, the picture was missing without a word.
+- `documentation`: long words in tables are hyphenated instead of printed over each other. A long name in backticks still needs a wider column.
 - `invoice`: amounts in currencies such as JPY have no decimals, and those in KWD or TND have three.
 - A schema error gives the reason and leaves out a long value.
 
