@@ -14,6 +14,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Changed
 
+- The tool list is shorter: schemas no longer repeat names and empty defaults.
 - MCP library rmcp 3.17. A session no longer ends while a request is running, and a malformed request is answered with 400.
 - An unknown command-line option stops the start.
 - A new session no longer builds the tool list again.
