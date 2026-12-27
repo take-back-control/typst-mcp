@@ -28,6 +28,7 @@ use crate::auth::Authenticated;
 use crate::bundle::BundleFile;
 use crate::config::Config;
 use crate::error::ApiError;
+use crate::missing::missing_arguments;
 use crate::principal::TenantId;
 use crate::render::{InputFile, RenderRequest, RenderService};
 use crate::templates::Template;
@@ -552,6 +553,21 @@ impl TypstMcp {
 // which would rebuild the whole tool list on every single call.
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TypstMcp {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, McpError> {
+        if let Some(answer) = missing_arguments(
+            self.tool_router.get(&request.name),
+            request.arguments.as_ref(),
+        ) {
+            return Ok(answer.into());
+        }
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        self.tool_router.call(call).await
+    }
+
     async fn list_resources(
         &self,
         _: Option<rmcp::model::PaginatedRequestParams>,

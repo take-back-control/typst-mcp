@@ -22,6 +22,7 @@ pub mod fonts;
 pub mod job_io;
 pub mod mcp;
 pub mod metrics;
+pub mod missing;
 pub mod oauth_metadata;
 pub mod oauth_proxy;
 pub mod oauth_redirect;
