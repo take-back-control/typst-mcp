@@ -123,7 +123,7 @@
     inset: (x: 7pt, y: 6pt),
     align: left + horizon,
   )
-  show table: set text(font: "IBM Plex Sans", size: 9pt)
+  show table: set text(font: "IBM Plex Sans", size: 9pt, hyphenate: true)
   show table: set par(justify: false)
   show table.cell.where(y: 0): set text(weight: 600)
   show figure.caption: set text(font: "IBM Plex Sans", size: 8.5pt, fill: doc-muted)

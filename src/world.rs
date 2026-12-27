@@ -33,6 +33,7 @@ pub struct BundleWorld {
     main: FileId,
     sources: HashMap<FileId, Source>,
     files: HashMap<FileId, Bytes>,
+    svgs: Vec<(String, String)>,
     today: Option<Datetime>,
 }
 
@@ -56,6 +57,7 @@ impl BundleWorld {
 
         let mut sources = HashMap::new();
         let mut files = HashMap::new();
+        let mut svgs = Vec::new();
 
         for (path, content) in bundle.files() {
             let id = project_file(path)?;
@@ -63,10 +65,12 @@ impl BundleWorld {
             // a large JSON as markup would be pure waste, and `source()` on a non-Typst
             // file is a caller mistake worth reporting as such.
             files.insert(id, Bytes::new(content.as_bytes().to_vec()));
-            if let FileContent::Text(text) = content
-                && path.ends_with(".typ")
-            {
-                sources.insert(id, Source::new(id, text.clone()));
+            if let FileContent::Text(text) = content {
+                if path.ends_with(".typ") {
+                    sources.insert(id, Source::new(id, text.clone()));
+                } else if path.to_ascii_lowercase().ends_with(".svg") {
+                    svgs.push((path.to_owned(), text.clone()));
+                }
             }
         }
 
@@ -76,8 +80,16 @@ impl BundleWorld {
             main: project_file(bundle.main())?,
             sources,
             files,
+            svgs,
             today,
         })
+    }
+
+    /// The path and text of every SVG file.
+    pub fn svg_files(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.svgs
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
     }
 
     /// The entrypoint's id, for callers that need to resolve spans against it.

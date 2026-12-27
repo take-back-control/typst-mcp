@@ -435,6 +435,7 @@ fn invoice_amounts_are_exact_decimals() {
 #assert.eq(_money(_dec(0.1) + _dec(0.2)), "0.30")
 #assert.eq(_money(1234567.5), "1,234,567.50")
 #assert.eq(_money(-42), "−42.00")
+#assert.eq(_money(1234.5, digits: 0), "1,235")
 Done.
 "#,
         &serde_json::json!({}),

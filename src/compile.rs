@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use thiserror::Error;
 use typst::utils::Scalar;
 use typst_layout::PagedDocument;
@@ -189,6 +191,7 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
     };
 
     // First, so that a flood of other warnings cannot cut it off.
+    warnings.splice(0..0, unreadable_pictures(world));
     warnings.splice(0..0, missing_glyphs(&document));
 
     // Everything past here can still fail, and the warnings gathered above have to
@@ -201,6 +204,53 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
             previews,
             diagnostics: warnings,
         })
+}
+
+/// Names the SVG files with a picture inside that cannot be read. The SVG
+/// library leaves such a picture out without a word.
+fn unreadable_pictures(world: &BundleWorld) -> Option<Diagnostic> {
+    let broken: Vec<String> = world
+        .svg_files()
+        .filter(|(_, svg)| embedded_pictures(svg).any(|data| !is_picture(data)))
+        .map(|(path, _)| format!("`{path}`"))
+        .take(5)
+        .collect();
+    (!broken.is_empty()).then(|| {
+        Diagnostic::bare(
+            Severity::Warning,
+            format!(
+                "a picture inside {} cannot be read and is missing in the document; it must be a \
+                 whole PNG, JPEG, GIF or WebP file as `data:image/png;base64,...`",
+                broken.join(", ")
+            ),
+        )
+    })
+}
+
+/// The media type and data of every `href="data:..."`.
+fn embedded_pictures(svg: &str) -> impl Iterator<Item = &str> {
+    svg.split("href=").skip(1).filter_map(|rest| {
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        rest[1..]
+            .split(quote)
+            .next()?
+            .trim_start()
+            .strip_prefix("data:")
+    })
+}
+
+fn is_picture(data: &str) -> bool {
+    let Some((kind, data)) = data.split_once(',') else {
+        return false;
+    };
+    // Nested SVG and percent-encoded data are left to the SVG library.
+    if kind.contains("svg") || !kind.contains("base64") {
+        return true;
+    }
+    let data: String = data.split_ascii_whitespace().collect();
+    STANDARD
+        .decode(data)
+        .is_ok_and(|bytes| image::load_from_memory(&bytes).is_ok())
 }
 
 /// Most characters named in the warning about missing glyphs.
@@ -449,6 +499,47 @@ mod tests {
         // The list is bounded.
         let found = render("#for i in range(100) { str.from-unicode(0x4e00 + i) }");
         assert!(found[0].message.ends_with(" and 60 more"), "{found:?}");
+    }
+
+    #[test]
+    fn an_unreadable_picture_in_an_svg_is_reported() {
+        let encode = |bytes: &[u8]| STANDARD.encode(bytes);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(40, 40)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encodes");
+        let png = png.into_inner();
+        let whole = encode(&png);
+        for (data, readable) in [
+            (whole.clone(), true),
+            (format!("{}\n  {}", &whole[..20], &whole[20..]), true),
+            (encode(&png[4..]), false),
+            (encode(b"II*\0 no picture"), false),
+            ("no base64!".to_owned(), false),
+        ] {
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\
+                 <image width=\"40\" height=\"40\" href=\"data:image/png;base64,{data}\"/></svg>"
+            );
+            let bundle = Bundle::new(
+                "main.typ",
+                vec![
+                    BundleFile::text("main.typ", "#image(\"logo.svg\")"),
+                    BundleFile::text("logo.svg", svg),
+                ],
+                BTreeMap::new(),
+                1 << 20,
+            )
+            .expect("valid bundle");
+            let found = compile(&bundle, fonts(), &CompileOptions::default())
+                .expect("compiles")
+                .diagnostics;
+            assert_eq!(found.is_empty(), readable, "{data}: {found:?}");
+            assert!(
+                readable || found[0].message.contains("`logo.svg`"),
+                "{found:?}"
+            );
+        }
     }
 
     #[test]

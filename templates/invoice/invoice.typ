@@ -17,6 +17,13 @@
 
 #let _dec(value) = if type(value) == decimal { value } else { decimal(str(value)) }
 
+// Decimals of a currency by ISO 4217; most have 2.
+#let _currency-digits(currency) = {
+  let none-at-all = ("BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF")
+  let three = ("BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND")
+  if currency in none-at-all { 0 } else if currency in three { 3 } else { 2 }
+}
+
 // 1234567.5 -> "1,234,567.50", or "1.234.567,50" in German
 #let _money(value, digits: 2, language: "en") = {
   let (thousands, point) = if language == "de" { (".", ",") } else { (",", ".") }
@@ -31,13 +38,13 @@
     whole = whole.slice(0, whole.len() - 3)
   }
   groups.insert(0, whole)
-  (if negative { "−" } else { "" }) + groups.join(thousands) + point + fraction
+  (if negative { "−" } else { "" }) + groups.join(thousands) + if digits > 0 { point + fraction }
 }
 
-// Decimals a unit price needs, 2 to 6: 0.085 would print as 0.09 and not match its amount.
-#let _price-digits(price) = {
+// Decimals a unit price needs, up to 6: 0.085 would print as 0.09 and not match its amount.
+#let _price-digits(price, least: 2) = {
   let decimals = str(calc.round(price, digits: 6)).split(".").at(1, default: "")
-  calc.max(2, decimals.trim("0", at: end).len())
+  calc.max(least, decimals.trim("0", at: end).len())
 }
 
 // Quantities and tax rates keep the precision they were given: 2 stays 2, 1.5 stays 1.5.
@@ -49,11 +56,11 @@
 #let _lines(value) = if value == none { () } else if type(value) == str { (value,) } else { value }
 
 // Line items, subtotal, tax grouped by rate and total, from the raw `items` array.
-// Each line amount is rounded to cents before anything is added up, so the printed
+// Each line amount is rounded to cents (`digits`) before anything is added up, so the printed
 // rows always sum to the printed subtotal; tax is computed per rate on those sums.
-#let invoice-totals(items, default-rate: 0) = {
+#let invoice-totals(items, default-rate: 0, digits: 2) = {
   let default-rate = _dec(default-rate)
-  let cents(value) = calc.round(value, digits: 2)
+  let cents(value) = calc.round(value, digits: digits)
   let rows = items.map(item => {
     let quantity = _dec(item.at("quantity", default: 1))
     let price = _dec(item.at("unit_price", default: 0))
@@ -99,10 +106,11 @@
 ) = {
   // The fixed words in the document's language.
   let t(en, de) = if language == "de" { de } else { en }
-  let money = _money.with(language: language)
+  let digits = _currency-digits(currency)
+  let money = _money.with(language: language, digits: digits)
   let quantity = _quantity.with(language: language)
   let percent(rate) = quantity(rate) + t("%", "\u{a0}%")
-  let totals = invoice-totals(json("data.json").at("items", default: ()), default-rate: tax-rate)
+  let totals = invoice-totals(json("data.json").at("items", default: ()), default-rate: tax-rate, digits: digits)
   let rows = totals.rows
 
   set document(title: t("Invoice ", "Rechnung ") + number, author: seller)
@@ -193,7 +201,7 @@
           }
         },
         [#quantity(r.quantity)#if r.unit != none [ #r.unit]],
-        money(r.price, digits: _price-digits(r.price)),
+        money(r.price, digits: _price-digits(r.price, least: digits)),
         percent(r.rate),
         money(r.amount),
       ))

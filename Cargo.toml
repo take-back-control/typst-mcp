@@ -43,6 +43,8 @@ tokio = { version = "1.41", features = [
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 base64 = "0.22"
+# The version and formats that Typst reads pictures with.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 # --- per-compile address-space cap, imposed by the worker on itself ---
 rlimit = "0.10"

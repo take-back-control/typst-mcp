@@ -43,6 +43,8 @@ pub const STORED_ARCHIVE: &str = "template.tar";
 pub(crate) const RESERVED_PREFIX: &str = "__";
 const MAX_ARCHIVE_OVERHEAD_BYTES: usize = 256 * 1024;
 const MAX_SCHEMA_ERRORS: usize = 16;
+/// A longer schema error names its value only as `value`.
+const MAX_SCHEMA_ERROR_BYTES: usize = 300;
 const MAX_SCHEMA_DIAGNOSTIC_BYTES: usize = 8 * 1024;
 
 struct BoundedReader<R> {
@@ -832,10 +834,22 @@ impl Template {
         Err(TemplateError::BadData(message.value))
     }
 
-    /// Names the keys of `data` that the schema refuses, with those it allows.
+    fn reads_data_file(&self) -> bool {
+        self.files.iter().any(
+            |file| matches!(&file.content, FileContent::Text(text) if text.contains("data.json")),
+        )
+    }
+
+    /// Names the keys of `data` that the template does not know, with those it does.
     fn unknown_fields(&self, data: &serde_json::Value) -> Option<String> {
-        let schema = self.schema.as_ref()?;
-        if schema["additionalProperties"] != false || schema.get("patternProperties").is_some() {
+        let open = self.schema.as_ref().map_or_else(
+            // Without a schema, a template may read other keys from the file itself.
+            || self.reads_data_file(),
+            |schema| {
+                schema["additionalProperties"] != false || schema.get("patternProperties").is_some()
+            },
+        );
+        if open {
             return None;
         }
         let allowed = self.data_fields();
@@ -896,11 +910,16 @@ pub fn check_schema(
             break;
         }
         let path = error.instance_path();
-        if path.as_str().is_empty() {
-            let _ = write!(message, "{error}");
-        } else {
-            let _ = write!(message, "{path}: {error}");
+        if !path.as_str().is_empty() {
+            let _ = write!(message, "{path}: ");
         }
+        // It repeats the refused value, which can hide the reason.
+        let text = error.to_string();
+        let _ = if text.len() > MAX_SCHEMA_ERROR_BYTES {
+            write!(message, "{}", error.masked())
+        } else {
+            message.write_str(&text)
+        };
         if message.remaining == 0 {
             break;
         }
@@ -1565,6 +1584,19 @@ type = "strings"
             "{}",
             problems(&template)
         );
+        // Without a schema the arguments are all there is, unless a file reads the data.
+        template.schema = None;
+        assert!(
+            problems(&template)
+                .contains("unknown field `to`; allowed: address, date, theme, title"),
+            "{}",
+            problems(&template)
+        );
+        let mut reading = template.clone();
+        reading
+            .files
+            .push(BundleFile::text("more.typ", "#json(\"data.json\")"));
+        assert!(!problems(&reading).contains("unknown field"));
         let long = serde_json::json!({ "x".repeat(100_000): 1 });
         let error = template.generate_main(&long).expect_err("must refuse");
         assert!(error.to_string().len() < 300);
@@ -1584,6 +1616,17 @@ type = "strings"
         };
         assert!(message.len() <= MAX_SCHEMA_DIAGNOSTIC_BYTES);
         assert!(message.matches("is not of type").count() <= MAX_SCHEMA_ERRORS);
+
+        let schema = serde_json::json!({ "properties": { "items": { "maxItems": 200 } } });
+        let data = serde_json::json!({ "items": vec!["a long line item"; 201] });
+        let message = check_schema(&schema, Some(&data))
+            .expect_err("invalid")
+            .to_string();
+        assert!(
+            message.contains("/items: ") && message.contains("200"),
+            "{message}"
+        );
+        assert!(message.len() < 200, "{message}");
     }
 
     #[test]

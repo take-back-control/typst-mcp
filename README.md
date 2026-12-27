@@ -40,7 +40,8 @@ reaches anyone else.
 All three take `language`: `en` (the default) or `de` for German dates and labels.
 
 **Fonts.** Latin, Greek, Cyrillic, Chinese (Noto Sans SC) and Thai (Noto Sans Thai) text
-prints with the fonts in the image. A render warns about characters no font has, such as
+prints with the fonts in the image. Arabic
+prints in a plain fixed-width font. A render warns about characters no font has, such as
 Korean or emoji. Text inside an SVG image is not checked, and Chinese prints very thin there.
 
 A deployment can add its own templates from a second directory that only allowlisted
