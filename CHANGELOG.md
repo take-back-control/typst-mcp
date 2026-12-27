@@ -6,7 +6,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Fixed
 
-- An SVG or XML file nested thousands of levels deep no longer ends the compile worker (roxmltree 0.21.3).
+- An SVG nested thousands of levels deep gets a compile error instead of an internal error (roxmltree 0.21.3).
 
 ## [0.6.0] - 2026-12-27
 
