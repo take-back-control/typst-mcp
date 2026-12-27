@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use typst_layout::PagedDocument;
+use typst_library::layout::{Frame, FrameItem};
 use typst_mcp::bundle::{Bundle, BundleFile};
 use typst_mcp::compile::{CompileOptions, compile};
 use typst_mcp::fonts::FontLibrary;
@@ -15,6 +17,7 @@ use typst_mcp::principal::TenantId;
 use typst_mcp::templates::{
     Catalog, CatalogError, PRIVATE_LABEL, TemplateKind, TemplateSet, check_schema,
 };
+use typst_mcp::world::{BundleWorld, utc_today};
 
 fn repo(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
@@ -75,6 +78,12 @@ fn every_shipped_template_loads() {
             "{} has no schema.json; callers would have nothing to validate against",
             template.name()
         );
+        let schema = template.schema().expect("schema").to_string();
+        assert!(
+            schema.contains("today in UTC; send the user's local date"),
+            "{} does not say which day its default date is",
+            template.name()
+        );
         assert!(
             template.example().is_some(),
             "{} has no fixture.json; the tool's `example` would be empty",
@@ -85,8 +94,8 @@ fn every_shipped_template_loads() {
 
 #[test]
 fn the_baked_font_families_are_available() {
-    // A missing family does not fail a compile — Typst silently substitutes, and the
-    // document comes out subtly wrong. So it has to be asserted directly.
+    // A missing family does not fail a compile: Typst warns and substitutes. So it has
+    // to be asserted directly.
     let fonts = fonts();
     for family in [
         "IBM Plex Sans",
@@ -100,6 +109,8 @@ fn the_baked_font_families_are_available() {
         "JetBrains Mono",
         "Noto Sans",
         "Noto Serif",
+        "Noto Sans SC",
+        "Noto Sans Thai",
     ] {
         assert!(
             fonts.has_family(family),
@@ -230,6 +241,170 @@ fn the_paper_argument_changes_the_page_size() {
         &render_pdf("letter", letter, Some("Text.")),
         "/MediaBox[0 0 612 792]"
     ));
+}
+
+/// The text a template prints, page by page, as laid out.
+fn printed(name: &str, data: serde_json::Value, body: Option<&str>) -> String {
+    fn walk(frame: &Frame, out: &mut String) {
+        for (_, item) in frame.items() {
+            match item {
+                FrameItem::Group(group) => walk(&group.frame, out),
+                FrameItem::Text(text) => {
+                    out.push_str(&text.text);
+                    out.push('|');
+                }
+                _ => {}
+            }
+        }
+    }
+    let set = templates();
+    let template = set.get(name).expect("template");
+    check_schema(template.schema().expect("schema"), Some(&data)).expect("valid data");
+    let assembled = template
+        .assemble(&data, body, vec![], 1 << 20)
+        .expect("assembles");
+    let world = BundleWorld::new(&assembled.bundle, fonts(), utc_today()).expect("world");
+    let document = typst::compile::<PagedDocument>(&world)
+        .output
+        .expect("compiles");
+    let mut out = String::new();
+    for page in document.pages() {
+        walk(&page.frame, &mut out);
+    }
+    out
+}
+
+#[test]
+fn a_german_letter_is_german_throughout() {
+    let data = serde_json::json!({
+        "language": "de", "sender": "Mei Tan", "recipient": ["Marco Rossi"],
+        "place": "Köln", "date": "2026-12-28", "reference": "MT-7",
+    });
+    let text = printed("letter", data.clone(), Some("Eins #pagebreak() Zwei"));
+    for german in [
+        "Köln, 28. Dezember 2026",
+        "Seite 2 von 2",
+        "Zeichen: MT-7",
+        "Mit freundlichen Grüßen",
+    ] {
+        assert!(text.contains(german), "{german}: {text}");
+    }
+    let mut english = data;
+    english.as_object_mut().expect("object").remove("language");
+    let text = printed("letter", english, Some("One #pagebreak() Two"));
+    for word in [
+        "Köln, 28 December 2026",
+        "Page 2 of 2",
+        "Reference: MT-7",
+        "Kind regards",
+    ] {
+        assert!(text.contains(word), "{word}: {text}");
+    }
+}
+
+#[test]
+fn a_german_invoice_has_german_labels_and_numbers() {
+    let data = serde_json::json!({
+        "language": "de", "number": "7", "issue_date": "2026-03-01", "due_date": "2026-03-31",
+        "currency": "EUR", "seller": "Mei Tan", "buyer": "Marco Rossi", "buyer_reference": "PO-1",
+        "tax_rate": 7.5, "payment": ["IBAN"], "notes": "Danke",
+        "items": [{ "description": "Strom", "quantity": 1000.5, "unit_price": 2.085 }],
+    });
+    let text = printed("invoice", data, None);
+    for german in [
+        "RECHNUNG",
+        "RECHNUNGSNR.",
+        "01.03.2026",
+        "31.03.2026",
+        "Ihr Zeichen: PO-1",
+        "1000,5",
+        "2,085",
+        "2.086,04",
+        "7,5\u{a0}%",
+        "Gesamtbetrag",
+        "EUR 2.242,49",
+        "Seite 1 von 1",
+    ] {
+        assert!(text.contains(german), "{german}: {text}");
+    }
+    for english in [
+        "INVOICE", "Invoice", "BILL", "ISSUED", "TAX", "Tax", "Total", "NOTES",
+    ] {
+        assert!(!text.contains(english), "{english}: {text}");
+    }
+}
+
+#[test]
+fn german_documentation_has_german_labels() {
+    let data = serde_json::json!({
+        "language": "de", "title": "Handbuch", "authors": ["Mei Tan"], "date": "2026-12-28",
+    });
+    let text = printed(
+        "documentation",
+        data,
+        Some("= Start\n#note[a] #tip[b] #warning[c]"),
+    );
+    for german in [
+        "28. Dezember 2026",
+        "DATUM",
+        "AUTOREN",
+        "Inhalt",
+        "ABSCHNITT",
+        "HINWEIS",
+        "TIPP",
+        "WARNUNG",
+    ] {
+        assert!(text.contains(german), "{german}: {text}");
+    }
+    let data = serde_json::json!({ "title": "Guide" });
+    let text = printed("documentation", data, Some("= Start\n#note[a]"));
+    assert!(text.contains("NOTE") && text.contains("SECTION"), "{text}");
+}
+
+#[test]
+fn chinese_and_thai_text_prints_and_other_missing_scripts_are_named() {
+    let set = templates();
+    let diagnostics = |body: &str| {
+        let data = serde_json::json!({ "sender": "Tan Mei Ling", "recipient": ["陈伟明先生"] });
+        let assembled = set
+            .get("letter")
+            .expect("letter")
+            .assemble(&data, Some(body), vec![], 1 << 20)
+            .expect("assembles");
+        compile(&assembled.bundle, fonts(), &CompileOptions::default())
+            .expect("compiles")
+            .diagnostics
+    };
+    assert_eq!(diagnostics("尊敬的 *陈先生*：您好。 สวัสดีครับ"), vec![]);
+    let found = diagnostics("안녕 😀");
+    assert!(found[0].message.ends_with(": 안녕😀"), "{found:?}");
+}
+
+#[test]
+fn a_unit_price_keeps_the_decimals_its_amount_needs() {
+    invoice_probe(
+        r#"
+#import "invoice.typ": _money, _price-digits, _dec
+#let price(value) = _money(_dec(value), digits: _price-digits(_dec(value)))
+#assert.eq(price(0.085), "0.085")
+#assert.eq(price(18.335), "18.335")
+#assert.eq(price(1200), "1,200.00")
+#assert.eq(price(4.5), "4.50")
+#assert.eq(price(0.1 + 0.2), "0.30")
+#assert.eq(_money(1234567.5, language: "de"), "1.234.567,50")
+Done.
+"#,
+        &serde_json::json!({}),
+    );
+    let data = serde_json::json!({
+        "number": "1", "seller": "A", "buyer": "B",
+        "items": [{ "description": "Power", "quantity": 1000, "unit_price": 0.085 }],
+    });
+    let text = printed("invoice", data, None);
+    assert!(
+        text.contains("|0.085|") && text.contains("|85.00|"),
+        "{text}"
+    );
 }
 
 /// Compile `probe` beside the invoice library, with `data` mounted as data.json.

@@ -20,6 +20,17 @@
 
 #let _lines(value) = if value == none { () } else if type(value) == str { (value,) } else { value }
 
+// 28 December 2026, or 28. Dezember 2026. Typst has only English month names.
+#let _long-date(date, language) = if language == "de" {
+  let months = (
+    "Januar", "Februar", "März", "April", "Mai", "Juni",
+    "Juli", "August", "September", "Oktober", "November", "Dezember",
+  )
+  [#date.day(). #months.at(date.month() - 1) #date.year()]
+} else {
+  date.display("[day padding:none] [month repr:long] [year]")
+}
+
 #let letter(
   sender: "Sender",
   sender-address: (),
@@ -29,17 +40,20 @@
   place-name: none,
   reference: none,
   subject: none,
-  closing: "Kind regards",
+  closing: none,
   signatory: none,
   signatory-role: none,
   paper: "a4",
+  language: "en",
   body,
 ) = {
   let address = _lines(sender-address)
   let contact = _lines(sender-contact)
+  // The fixed words in the document's language.
+  let t(en, de) = if language == "de" { de } else { en }
 
-  set document(title: if subject != none { subject } else { "Letter" }, author: sender)
-  set text(font: "IBM Plex Sans", size: 10.5pt, fill: letter-ink, lang: "en", hyphenate: false)
+  set document(title: if subject != none { subject } else { t("Letter", "Brief") }, author: sender)
+  set text(font: "IBM Plex Sans", size: 10.5pt, fill: letter-ink, lang: language, hyphenate: false)
   set par(justify: false, leading: 0.72em, spacing: 1.15em)
 
   // Continuation pages carry the sender and "Page n of N"; the first page carries the
@@ -50,7 +64,7 @@
     grid(
       columns: (1fr, auto),
       sender,
-      [Page #counter(page).display() of #counter(page).final().first()],
+      [#t("Page", "Seite") #counter(page).display() #t("of", "von") #counter(page).final().first()],
     )
     v(2pt)
     line(length: 100%, stroke: 0.5pt + letter-rule)
@@ -99,10 +113,10 @@
   // Date line, right-aligned, with an optional reference on the left.
   grid(
     columns: (1fr, auto),
-    text(size: 9pt, fill: letter-muted, if reference != none [Reference: #reference]),
+    text(size: 9pt, fill: letter-muted, if reference != none [#t("Reference", "Zeichen"): #reference]),
     text(
       size: 9.5pt,
-      [#if place-name != none [#place-name, ]#date.display("[day padding:none] [month repr:long] [year]")],
+      [#if place-name != none [#place-name, ]#_long-date(date, language)],
     ),
   )
   v(9mm)
@@ -114,7 +128,7 @@
 
   v(7mm)
   block(breakable: false, {
-    closing
+    if closing != none { closing } else { t("Kind regards", "Mit freundlichen Grüßen") }
     v(14mm)
     if signatory != none {
       text(weight: 600, signatory)

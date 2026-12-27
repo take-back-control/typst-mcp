@@ -17,24 +17,34 @@
 
 #let _dec(value) = if type(value) == decimal { value } else { decimal(str(value)) }
 
-// 1234567.5 -> "1,234,567.50"
-#let _money(value) = {
-  let rounded = calc.round(_dec(value), digits: 2)
+// 1234567.5 -> "1,234,567.50", or "1.234.567,50" in German
+#let _money(value, digits: 2, language: "en") = {
+  let (thousands, point) = if language == "de" { (".", ",") } else { (",", ".") }
+  let rounded = calc.round(_dec(value), digits: digits)
   let negative = rounded < decimal("0")
   let parts = str(calc.abs(rounded)).split(".")
   let whole = parts.at(0)
-  let fraction = (parts.at(1, default: "") + "00").slice(0, 2)
+  let fraction = (parts.at(1, default: "") + "0" * digits).slice(0, digits)
   let groups = ()
   while whole.len() > 3 {
     groups.insert(0, whole.slice(whole.len() - 3))
     whole = whole.slice(0, whole.len() - 3)
   }
   groups.insert(0, whole)
-  (if negative { "−" } else { "" }) + groups.join(",") + "." + fraction
+  (if negative { "−" } else { "" }) + groups.join(thousands) + point + fraction
 }
 
-// Quantities keep the precision they were given: 2 stays 2, 1.5 stays 1.5.
-#let _quantity(value) = str(_dec(value))
+// Decimals a unit price needs, 2 to 6: 0.085 would print as 0.09 and not match its amount.
+#let _price-digits(price) = {
+  let decimals = str(calc.round(price, digits: 6)).split(".").at(1, default: "")
+  calc.max(2, decimals.trim("0", at: end).len())
+}
+
+// Quantities and tax rates keep the precision they were given: 2 stays 2, 1.5 stays 1.5.
+#let _quantity(value, language: "en") = {
+  let text = str(_dec(value))
+  if language == "de" { text.replace(".", ",") } else { text }
+}
 
 #let _lines(value) = if value == none { () } else if type(value) == str { (value,) } else { value }
 
@@ -85,12 +95,18 @@
   tax-rate: 0,
   payment: (),
   notes: none,
+  language: "en",
 ) = {
+  // The fixed words in the document's language.
+  let t(en, de) = if language == "de" { de } else { en }
+  let money = _money.with(language: language)
+  let quantity = _quantity.with(language: language)
+  let percent(rate) = quantity(rate) + t("%", "\u{a0}%")
   let totals = invoice-totals(json("data.json").at("items", default: ()), default-rate: tax-rate)
   let rows = totals.rows
 
-  set document(title: "Invoice " + number, author: seller)
-  set text(font: "IBM Plex Sans", size: 9.5pt, fill: invoice-ink, lang: "en", number-type: "lining")
+  set document(title: t("Invoice ", "Rechnung ") + number, author: seller)
+  set text(font: "IBM Plex Sans", size: 9.5pt, fill: invoice-ink, lang: language, number-type: "lining")
   set par(justify: false, leading: 0.62em, spacing: 0.9em)
   set page(
     paper: "a4",
@@ -101,15 +117,15 @@
       v(4pt)
       grid(
         columns: (1fr, auto),
-        [#seller · Invoice #number],
-        [Page #counter(page).display() of #counter(page).final().first()],
+        [#seller · #t("Invoice", "Rechnung") #number],
+        [#t("Page", "Seite") #counter(page).display() #t("of", "von") #counter(page).final().first()],
       )
     },
     footer-descent: 8mm,
   )
 
   let label(body) = text(size: 7.5pt, weight: 600, tracking: 0.7pt, fill: invoice-muted, upper(body))
-  let date-text(d) = d.display("[day padding:none] [month repr:short] [year]")
+  let date-text(d) = d.display(t("[day padding:none] [month repr:short] [year]", "[day].[month].[year]"))
 
   // ---- Heading: seller left, INVOICE and the key facts right ----
   grid(
@@ -123,13 +139,13 @@
     },
     {
       set align(right)
-      text(size: 22pt, weight: 300, tracking: 3pt, fill: invoice-accent)[INVOICE]
+      text(size: 22pt, weight: 300, tracking: 3pt, fill: invoice-accent, t("INVOICE", "RECHNUNG"))
       v(8pt)
       let facts = (
-        ("Invoice no.", number),
-        ("Issued", date-text(issue-date)),
-        ("Due", if due-date != none { date-text(due-date) }),
-        ("Currency", currency),
+        (t("Invoice no.", "Rechnungsnr."), number),
+        (t("Issued", "Datum"), date-text(issue-date)),
+        (t("Due", "Fällig am"), if due-date != none { date-text(due-date) }),
+        (t("Currency", "Währung"), currency),
       ).filter(f => f.at(1) != none)
       grid(
         columns: (auto, auto),
@@ -143,14 +159,14 @@
   v(12mm)
 
   // ---- Bill to ----
-  label[Bill to]
+  label(t("Bill to", "Rechnung an"))
   v(3pt)
   text(weight: 600, buyer)
   linebreak()
   _lines(buyer-address).join(linebreak())
   if buyer-reference != none {
     v(3pt)
-    text(size: 8.5pt, fill: invoice-muted)[Your reference: #buyer-reference]
+    text(size: 8.5pt, fill: invoice-muted)[#t("Your reference", "Ihr Zeichen"): #buyer-reference]
   }
   v(9mm)
 
@@ -161,7 +177,11 @@
     inset: (x: 6pt, y: 7pt),
     align: (x, y) => if x == 0 { left + top } else { right + top },
     table.header(
-      label[Description], label[Qty], label[Unit price], label[Tax], label[Amount],
+      label(t("Description", "Beschreibung")),
+      label(t("Qty", "Menge")),
+      label(t("Unit price", "Einzelpreis")),
+      label(t("Tax", "USt.")),
+      label(t("Amount", "Betrag")),
     ),
     ..rows
       .map(r => (
@@ -172,10 +192,10 @@
             text(size: 8pt, fill: invoice-muted, r.detail)
           }
         },
-        [#_quantity(r.quantity)#if r.unit != none [ #r.unit]],
-        _money(r.price),
-        [#str(r.rate)%],
-        _money(r.amount),
+        [#quantity(r.quantity)#if r.unit != none [ #r.unit]],
+        money(r.price, digits: _price-digits(r.price)),
+        percent(r.rate),
+        money(r.amount),
       ))
       .flatten(),
   )
@@ -188,8 +208,8 @@
       columns: (1fr, auto),
       row-gutter: 7pt,
       align: (left, right),
-      [Subtotal], _money(subtotal),
-      ..taxes.map(t => ([Tax #str(t.rate)%], _money(t.amount))).flatten(),
+      t("Subtotal", "Zwischensumme"), money(subtotal),
+      ..taxes.map(tax => ([#t("Tax", "USt.") #percent(tax.rate)], money(tax.amount))).flatten(),
     )
     v(6pt)
     line(length: 100%, stroke: 0.8pt + invoice-ink)
@@ -197,8 +217,8 @@
     grid(
       columns: (1fr, auto),
       align: (left + horizon, right + horizon),
-      text(weight: 600)[Total due],
-      text(size: 12pt, weight: 600, fill: invoice-accent)[#currency #_money(total)],
+      text(weight: 600, t("Total due", "Gesamtbetrag")),
+      text(size: 12pt, weight: 600, fill: invoice-accent)[#currency #money(total)],
     )
   }))
 
@@ -210,12 +230,12 @@
       columns: (1fr, 1fr),
       column-gutter: 12mm,
       if payment.len() > 0 {
-        label[Payment details]
+        label(t("Payment details", "Zahlungsangaben"))
         v(3pt)
         payment.join(linebreak())
       },
       if notes != none {
-        label[Notes]
+        label(t("Notes", "Hinweise"))
         v(3pt)
         notes
       },

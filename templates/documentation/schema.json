@@ -12,8 +12,9 @@
     "version": { "type": "string", "maxLength": 40, "description": "Document or product version, e.g. \"2.4\"." },
     "status": { "type": "string", "maxLength": 40, "description": "e.g. \"Draft\", \"Released\"." },
     "authors": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "maxItems": 10 },
-    "date": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "YYYY-MM-DD. Defaults to today." },
+    "date": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "YYYY-MM-DD. Defaults to today in UTC; send the user's local date." },
     "organisation": { "type": "string", "maxLength": 120, "description": "Shown on the title page and in the footer." },
-    "contents": { "type": "boolean", "default": true }
+    "contents": { "type": "boolean", "default": true },
+    "language": { "enum": ["en", "de"], "default": "en", "description": "Language of the date and the fixed labels." }
   }
 }

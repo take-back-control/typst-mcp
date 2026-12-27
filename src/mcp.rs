@@ -9,6 +9,7 @@
 //! two surfaces cannot disagree about what is valid or what gets stored.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -24,11 +25,12 @@ use serde::Deserialize;
 use rmcp::RoleServer;
 use rmcp::service::RequestContext;
 
+use crate::arguments::wrong_types;
 use crate::auth::Authenticated;
 use crate::bundle::BundleFile;
 use crate::config::Config;
 use crate::error::ApiError;
-use crate::missing::{missing_arguments, short_errors};
+use crate::missing::{short_errors, wrong_arguments};
 use crate::principal::TenantId;
 use crate::render::{InputFile, RenderRequest, RenderService};
 use crate::templates::Template;
@@ -60,7 +62,8 @@ pub struct RenderArgs {
     /// Typst markup for the template to wrap. Required for `wrapper`
     /// templates, refused for `data` templates.
     ///
-    /// Write ordinary Typst: `= Chapter`, `== Section`, `- bullet`, `#figure(..)`.
+    /// Write ordinary Typst, not Markdown: `= Chapter`, `== Section`, `- bullet`,
+    /// `*bold*`, `_italic_`, `#link("url")[text]`, `#table(..)`, `#figure(..)`.
     /// The template's own helpers and brand colours are in scope. For the plain
     /// characters write `\$`, `\#` and `\@`.
     #[serde(default)]
@@ -71,7 +74,13 @@ pub struct RenderArgs {
     /// Replacements for existing text files in the template.
     #[serde(default)]
     pub overrides: Vec<TemplateTextFile>,
-    /// 1-based pages to return as images. Defaults to the first page.
+    /// Text files to add beside the template, such as an SVG that `body` shows with
+    /// `#image("logo.svg")`. Put a PNG or JPEG in an SVG as
+    /// `<image href="data:image/png;base64,..."/>`. Text inside an SVG is not checked
+    /// for missing characters, and Chinese prints very thin there: put it in `body`.
+    #[serde(default)]
+    pub files: Vec<TemplateTextFile>,
+    /// 1-based pages to return as images, at most 4. Defaults to the first page.
     #[serde(default)]
     pub preview_pages: Option<Vec<usize>>,
 }
@@ -82,7 +91,10 @@ pub struct CompileArgs {
     /// plain characters write `\$`, `\#` and `\@`.
     #[serde(default)]
     pub source: Option<String>,
-    /// A multi-file text bundle. SVG images work; binary files do not.
+    /// A multi-file text bundle. SVG images work; binary files do not. Put a PNG or
+    /// JPEG in an SVG as `<image href="data:image/png;base64,..."/>`. Text inside an
+    /// SVG is not checked for missing characters, and Chinese prints very thin there:
+    /// put it in the Typst source.
     #[serde(default)]
     pub files: Vec<TemplateTextFile>,
     /// Entrypoint within `files`. Defaults to `main.typ`.
@@ -94,7 +106,7 @@ pub struct CompileArgs {
     /// `sys.inputs` values. Strings only, per Typst.
     #[serde(default)]
     pub inputs: BTreeMap<String, String>,
-    /// 1-based pages to return as images. Defaults to the first page.
+    /// 1-based pages to return as images, at most 4. Defaults to the first page.
     #[serde(default)]
     pub preview_pages: Option<Vec<usize>>,
 }
@@ -242,6 +254,14 @@ impl TypstMcp {
                     text: file.text,
                 })
                 .collect(),
+            template_files: args
+                .files
+                .into_iter()
+                .map(|file| InputFile {
+                    path: file.path,
+                    text: file.text,
+                })
+                .collect(),
             preview_pages: clamp_pages(args.preview_pages),
             ..Default::default()
         };
@@ -257,7 +277,9 @@ impl TypstMcp {
 
     #[tool(
         description = "Compile a Typst document with no template. Use this for one-off \
-                       documents, or to try something out before committing it to a template.",
+                       documents, or to try something out before committing it to a template. \
+                       The returned `url` needs the caller's token; for a link a person can \
+                       open, pass job_id to typst_link.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -270,6 +292,10 @@ impl TypstMcp {
         Parameters(args): Parameters<CompileArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
+        if args.source.is_none() && args.files.is_empty() {
+            return ApiError::bad_request("nothing to compile: provide `source` or `files`")
+                .into_mcp_result();
+        }
         let request = RenderRequest {
             source: args.source,
             files: args
@@ -363,7 +389,8 @@ impl TypstMcp {
                        takes only the args. An arg's type is str, int, float, bool, date, \
                        strings or ident. Optional files: schema.json (JSON Schema for `data`), \
                        fixture.json (example `data`) and fixture.body.typ (example `body`). A \
-                       supplied fixture is compiled before the draft is stored.",
+                       supplied fixture is compiled before the draft is stored; without one \
+                       the draft is stored untested, with a warning.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -430,9 +457,9 @@ impl TypstMcp {
     }
 
     #[tool(
-        description = "List the font families installed on this server. Use it instead of \
-                       guessing a font name: an unavailable family is substituted silently, \
-                       and the document just comes out looking wrong.",
+        description = "List the font families installed on this server. A render warns about \
+                       an unavailable family and uses another one; this lists the ones that \
+                       work.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -513,10 +540,13 @@ impl TypstMcp {
                     diagnostic_count: result.diagnostics.len(),
                 }
                 .emit();
+                let shown: Vec<usize> = result.previews.iter().map(|p| p.page).collect();
                 let mut blocks = vec![ContentBlock::json(serde_json::json!({
                     "job_id": result.job_id,
                     "url": result.url,
                     "pages": result.pages,
+                    "preview_pages": shown,
+                    "note": result_note(result.pages, &shown),
                     "bytes": result.bytes,
                     "expires_at": result.expires_at,
                     "diagnostics": result.diagnostics,
@@ -560,10 +590,14 @@ impl ServerHandler for TypstMcp {
         request: rmcp::model::CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, McpError> {
-        if let Some(answer) = missing_arguments(
+        if let Some(answer) = wrong_arguments(
             self.tool_router.get(&request.name),
             request.arguments.as_ref(),
         ) {
+            return Ok(answer.into());
+        }
+        let tool = self.tool_router.get(&request.name);
+        if let Some(answer) = wrong_types(tool, request.arguments.as_ref()) {
             return Ok(answer.into());
         }
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
@@ -620,6 +654,39 @@ fn clamp_pages(pages: Option<Vec<usize>>) -> Option<Vec<usize>> {
         pages.truncate(MAX_PREVIEW_PAGES);
         pages
     })
+}
+
+/// What the result itself does not show: who can open `url`, and which pages have no
+/// picture.
+fn result_note(pages: usize, shown: &[usize]) -> String {
+    let mut note = "`url` needs the caller's token; for a link a person can open, call \
+                    typst_link with job_id."
+        .to_owned();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for page in (1..=pages).filter(|page| !shown.contains(page)) {
+        match ranges.last_mut() {
+            Some((_, last)) if *last + 1 == page => *last = page,
+            _ => ranges.push((page, page)),
+        }
+    }
+    if !ranges.is_empty() {
+        let ranges: Vec<String> = ranges
+            .into_iter()
+            .map(|(first, last)| {
+                if first == last {
+                    first.to_string()
+                } else {
+                    format!("{first}-{last}")
+                }
+            })
+            .collect();
+        let _ = write!(
+            note,
+            " Pages not shown: {}; pass preview_pages to see them.",
+            ranges.join(", ")
+        );
+    }
+    note
 }
 
 fn json_result(value: serde_json::Value) -> Result<CallToolResult, McpError> {
@@ -746,6 +813,29 @@ mod tests {
         assert_eq!(clamp_pages(asked).expect("some").len(), MAX_PREVIEW_PAGES);
         assert_eq!(clamp_pages(None), None);
         assert_eq!(clamp_pages(Some(vec![2])), Some(vec![2]));
+    }
+
+    #[test]
+    fn descriptions_say_what_a_render_really_does() {
+        let tools = TypstMcp::all_tools();
+        let text = |name: &str| {
+            let tool = tools.iter().find(|tool| tool.name == name);
+            serde_json::to_string(tool.expect("tool")).expect("JSON")
+        };
+        assert!(text("typst_fonts").contains("warns about an unavailable family"));
+        assert!(text("typst_compile").contains("pass job_id to typst_link"));
+        assert!(text("typst_render").contains("not Markdown"));
+        for tool in ["typst_render", "typst_compile"] {
+            assert!(text(tool).contains("data:image/png;base64"), "{tool}");
+            assert!(text(tool).contains(&format!("at most {MAX_PREVIEW_PAGES}")));
+        }
+    }
+
+    #[test]
+    fn the_note_names_the_pages_without_a_picture() {
+        assert!(!result_note(1, &[1]).contains("not shown"));
+        assert!(result_note(7, &[2, 5]).contains("not shown: 1, 3-4, 6-7;"));
+        assert!(result_note(3, &[]).contains("not shown: 1-3;"));
     }
 
     #[test]

@@ -30,14 +30,15 @@
       "type": "string",
       "format": "date",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-      "description": "Letter date as YYYY-MM-DD. Defaults to today."
+      "description": "Letter date as YYYY-MM-DD. Defaults to today in UTC; send the user's local date."
     },
     "place": { "type": "string", "maxLength": 80, "description": "Place written before the date, e.g. \"Singapore\"." },
     "reference": { "type": "string", "maxLength": 80, "description": "Your or our reference, shown left of the date." },
     "subject": { "type": "string", "maxLength": 200, "description": "Subject line, set in bold above the body." },
-    "closing": { "type": "string", "maxLength": 80, "default": "Kind regards" },
+    "closing": { "type": "string", "maxLength": 80, "description": "Defaults to \"Kind regards\", or \"Mit freundlichen Grüßen\" in German." },
     "signatory": { "type": "string", "maxLength": 120, "description": "Name under the closing." },
     "signatory_role": { "type": "string", "maxLength": 120, "description": "Role under the signatory's name." },
-    "paper": { "enum": ["a4", "us-letter"], "default": "a4" }
+    "paper": { "enum": ["a4", "us-letter"], "default": "a4" },
+    "language": { "enum": ["en", "de"], "default": "en", "description": "Language of the date and the fixed labels." }
   }
 }

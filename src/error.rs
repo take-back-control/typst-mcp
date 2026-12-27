@@ -211,6 +211,7 @@ impl From<TemplateError> for ApiError {
             TemplateError::Bundle(bundle) => bundle.into(),
             TemplateError::SchemaViolation(_)
             | TemplateError::BadArg { .. }
+            | TemplateError::BadData(_)
             | TemplateError::WrongKind { .. }
             | TemplateError::Value(_) => Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,

@@ -21,3 +21,5 @@ beside its font files.
 | `ofl/ebgaramond` | `google/ofl/ebgaramond/OFL.txt` |
 | `ofl/notosans` | `google/ofl/notosans/OFL.txt` |
 | `ofl/notoserif` | `google/ofl/notoserif/OFL.txt` |
+| `ofl/notosanssc` | `google/ofl/notosanssc/OFL.txt` |
+| `ofl/notosansthai` | `google/ofl/notosansthai/OFL.txt` |

@@ -46,3 +46,8 @@ type = "str"
 [args.contents]
 arg = "contents"
 type = "bool"
+
+# "en" | "de". The schema allows only these two.
+[args.language]
+arg = "language"
+type = "str"

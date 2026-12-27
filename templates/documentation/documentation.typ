@@ -20,6 +20,21 @@
 #let doc-rule = rgb("#D0D7DE")
 #let doc-code-ground = rgb("#F6F8FA")
 
+// 28 December 2026, or 28. Dezember 2026. Typst has only English month names.
+#let _long-date(date, language) = if language == "de" {
+  let months = (
+    "Januar", "Februar", "März", "April", "Mai", "Juni",
+    "Juli", "August", "September", "Oktober", "November", "Dezember",
+  )
+  [#date.day(). #months.at(date.month() - 1) #date.year()]
+} else {
+  date.display("[day padding:none] [month repr:long] [year]")
+}
+
+// The callouts are called from the body, which does not know the language.
+#let _language = state("documentation-language", "en")
+#let _callout-label(en, de) = context if _language.get() == "de" { de } else { en }
+
 #let _callout(label, colour, body) = block(
   width: 100%,
   breakable: false,
@@ -36,9 +51,9 @@
   },
 )
 
-#let note(body) = _callout("Note", doc-accent, body)
-#let tip(body) = _callout("Tip", rgb("#2E7D4F"), body)
-#let warning(body) = _callout("Warning", rgb("#B54708"), body)
+#let note(body) = _callout(_callout-label("Note", "Hinweis"), doc-accent, body)
+#let tip(body) = _callout(_callout-label("Tip", "Tipp"), rgb("#2E7D4F"), body)
+#let warning(body) = _callout(_callout-label("Warning", "Warnung"), rgb("#B54708"), body)
 
 #let documentation(
   title: "Untitled document",
@@ -50,13 +65,16 @@
   date: datetime.today(),
   organisation: none,
   contents: true,
+  language: "en",
   body,
 ) = {
   let authors = if type(authors) == str { (authors,) } else { authors }
+  // The fixed words in the document's language.
+  let t(en, de) = if language == "de" { de } else { en }
   let version-label = if version != none [Version #version] else { none }
 
   set document(title: title, author: authors)
-  set text(font: "IBM Plex Serif", size: 10.5pt, fill: doc-ink, lang: "en")
+  set text(font: "IBM Plex Serif", size: 10.5pt, fill: doc-ink, lang: language)
   set par(justify: true, leading: 0.68em, spacing: 1.05em)
   set heading(numbering: "1.1")
   show heading: set text(font: "IBM Plex Sans", fill: doc-ink, hyphenate: false)
@@ -64,7 +82,7 @@
   show heading.where(level: 1): it => {
     pagebreak(weak: true)
     block(above: 0pt, below: 1.4em, {
-      text(size: 9pt, weight: 600, fill: doc-accent, tracking: 0.8pt)[SECTION #counter(heading).display("1")]
+      text(size: 9pt, weight: 600, fill: doc-accent, tracking: 0.8pt)[#t("SECTION", "ABSCHNITT") #counter(heading).display("1")]
       v(4pt)
       text(size: 21pt, weight: 600, it.body)
       v(6pt)
@@ -134,6 +152,7 @@
 
   // ---------------- Title page ----------------
   page({
+    _language.update(language)
     set text(font: "IBM Plex Sans")
     set par(justify: false)
     if product != none {
@@ -151,8 +170,8 @@
     let facts = (
       ("Version", version),
       ("Status", status),
-      ("Date", date.display("[day padding:none] [month repr:long] [year]")),
-      ("Authors", if authors.len() > 0 { authors.join(", ") } else { none }),
+      (t("Date", "Datum"), _long-date(date, language)),
+      (t("Authors", "Autoren"), if authors.len() > 0 { authors.join(", ") } else { none }),
     ).filter(f => f.at(1) != none)
     grid(
       columns: (24mm, 1fr),
@@ -171,7 +190,7 @@
   })
 
   if contents {
-    block(below: 1.4em, text(font: "IBM Plex Sans", size: 21pt, weight: 600)[Contents])
+    block(below: 1.4em, text(font: "IBM Plex Sans", size: 21pt, weight: 600, t("Contents", "Inhalt")))
     show outline.entry.where(level: 1): set block(above: 1em)
     show outline.entry.where(level: 1): set text(font: "IBM Plex Sans", weight: 600)
     outline(title: none, depth: 2, indent: 1.4em)

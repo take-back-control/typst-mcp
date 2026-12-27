@@ -37,6 +37,12 @@ reaches anyone else.
 | `documentation` | wrapper | Technical documentation: title page, contents, numbered sections, code blocks, callouts, tables |
 | `invoice` | data | Invoice from data alone: line items, tax grouped by rate, exact decimal totals |
 
+All three take `language`: `en` (the default) or `de` for German dates and labels.
+
+**Fonts.** Latin, Greek, Cyrillic, Chinese (Noto Sans SC) and Thai (Noto Sans Thai) text
+prints with the fonts in the image. A render warns about characters no font has, such as
+Korean or emoji. Text inside an SVG image is not checked, and Chinese prints very thin there.
+
 A deployment can add its own templates from a second directory that only allowlisted
 tenants can list or render (`TYPST_MCP_PRIVATE_TEMPLATE_DIR` with
 `TYPST_MCP_PRIVATE_TEMPLATE_TENANTS`). To every other caller a private template answers

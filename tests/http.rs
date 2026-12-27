@@ -1236,6 +1236,33 @@ async fn an_asset_can_be_uploaded_and_used_in_a_document() {
 }
 
 #[tokio::test]
+async fn an_image_is_recognised_by_its_file_name() {
+    let server = TestServer::start().await;
+    for (path, kind) in [
+        ("photo.PNG", "image"),
+        ("logo.svg", "image"),
+        ("raw.png&kind=data", "data"),
+        ("list.csv", "data"),
+    ] {
+        let uploaded: serde_json::Value = server
+            .post_bytes(
+                &format!("/api/v1/assets?path={path}"),
+                Some(ALICE),
+                "application/octet-stream",
+                b"bytes".to_vec(),
+            )
+            .await
+            .json()
+            .await
+            .expect("json");
+        assert_eq!(uploaded["kind"], kind, "{path}: {uploaded}");
+    }
+    let listed = server.get("/api/v1/assets?kind=image", Some(ALICE)).await;
+    let listed: serde_json::Value = listed.json().await.expect("json");
+    assert_eq!(listed["total"], 2, "{listed}");
+}
+
+#[tokio::test]
 async fn empty_asset_upload_is_rejected() {
     let server = TestServer::start().await;
     let response = server

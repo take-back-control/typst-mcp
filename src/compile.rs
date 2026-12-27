@@ -1,5 +1,6 @@
 //! Running the compiler and turning a document into bytes.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -7,6 +8,7 @@ use typst::utils::Scalar;
 use typst_layout::PagedDocument;
 use typst_library::diag::Warned;
 use typst_library::foundations::{Datetime, Smart};
+use typst_library::layout::{Frame, FrameItem};
 use typst_pdf::PdfOptions;
 use typst_render::RenderOptions;
 
@@ -175,7 +177,7 @@ pub fn compile(
 
 fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutput, CompileError> {
     let Warned { output, warnings } = typst::compile::<PagedDocument>(world);
-    let warnings = diagnostics::collect(world, &warnings);
+    let mut warnings = diagnostics::collect(world, &warnings);
 
     let document = match output {
         Ok(doc) => doc,
@@ -185,6 +187,9 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
             return Err(CompileError::with(CompileErrorKind::Source, errors).extend(warnings));
         }
     };
+
+    // First, so that a flood of other warnings cannot cut it off.
+    warnings.splice(0..0, missing_glyphs(&document));
 
     // Everything past here can still fail, and the warnings gathered above have to
     // survive that: `.extend(warnings)` on the single error path is what guarantees it.
@@ -196,6 +201,48 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
             previews,
             diagnostics: warnings,
         })
+}
+
+/// Most characters named in the warning about missing glyphs.
+const MAX_MISSING_LISTED: usize = 40;
+
+/// A warning that lists the characters no font could draw. Typst prints an empty box
+/// for each and says nothing.
+fn missing_glyphs(document: &PagedDocument) -> Option<Diagnostic> {
+    fn walk(frame: &Frame, seen: &mut HashSet<char>, missing: &mut Vec<char>) {
+        for (_, item) in frame.items() {
+            match item {
+                FrameItem::Group(group) => walk(&group.frame, seen, missing),
+                FrameItem::Text(text) => {
+                    for glyph in text.glyphs.iter().filter(|glyph| glyph.id == 0) {
+                        for ch in text.text.get(glyph.range()).unwrap_or_default().chars() {
+                            if !ch.is_whitespace() && !ch.is_control() && seen.insert(ch) {
+                                missing.push(ch);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let (mut seen, mut missing) = (HashSet::new(), Vec::new());
+    for page in document.pages() {
+        walk(&page.frame, &mut seen, &mut missing);
+    }
+    if missing.is_empty() {
+        return None;
+    }
+    let listed: String = missing.iter().take(MAX_MISSING_LISTED).collect();
+    let more = match missing.len().saturating_sub(MAX_MISSING_LISTED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    Some(Diagnostic::bare(
+        Severity::Warning,
+        format!("no font has these characters, so they print as empty boxes: {listed}{more}"),
+    ))
 }
 
 /// Everything after a successful layout: cap, PDF, previews.
@@ -384,6 +431,24 @@ mod tests {
             first.line.is_some(),
             "diagnostics must carry a line: {first:?}"
         );
+    }
+
+    #[test]
+    fn characters_without_a_glyph_are_listed_once() {
+        let render = |source: &str| {
+            compile(&bundle(source), fonts(), &CompileOptions::default())
+                .expect("compiles")
+                .diagnostics
+        };
+        assert_eq!(render("Plain text, Größe."), vec![]);
+        // Inside a group, on a page without a preview, and repeated.
+        let found = render("a #pagebreak() #rotate(9deg)[年年 度] 年");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert!(found[0].message.ends_with(": 年度"), "{found:?}");
+        // The list is bounded.
+        let found = render("#for i in range(100) { str.from-unicode(0x4e00 + i) }");
+        assert!(found[0].message.ends_with(" and 60 more"), "{found:?}");
     }
 
     #[test]

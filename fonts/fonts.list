@@ -16,3 +16,7 @@ ofl/sourceserif4
 ofl/ebgaramond
 ofl/notosans
 ofl/notoserif
+
+# Fallback for Simplified Chinese and Thai text.
+ofl/notosanssc
+ofl/notosansthai

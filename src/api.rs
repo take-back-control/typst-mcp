@@ -688,15 +688,11 @@ fn parse_asset_role(value: &str) -> Option<AssetRole> {
 
 fn infer_asset_role(path: &str, content_type: &str) -> AssetRole {
     let extension = path.rsplit('.').next().unwrap_or_default();
-    if matches!(
-        extension.to_ascii_lowercase().as_str(),
-        "ttf" | "otf" | "ttc"
-    ) {
-        AssetRole::Font
-    } else if content_type.starts_with("image/") {
-        AssetRole::Image
-    } else {
-        AssetRole::Data
+    match extension.to_ascii_lowercase().as_str() {
+        "ttf" | "otf" | "ttc" => AssetRole::Font,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => AssetRole::Image,
+        _ if content_type.starts_with("image/") => AssetRole::Image,
+        _ => AssetRole::Data,
     }
 }
 

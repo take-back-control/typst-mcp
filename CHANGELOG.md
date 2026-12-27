@@ -2,10 +2,31 @@
 
 All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-28
+
+### Added
+
+- Chinese and Thai text prints. Inside an SVG image, Chinese prints very thin. Noto Sans SC and Noto Sans Thai are part of the fonts, which makes the image 18 MB larger.
+- `language: "de"` gives a letter, an invoice or a documentation German dates and labels, and an invoice German numbers.
+- `typst_render` takes `files`, so that an SVG can be shown in a template. The description says how to include a PNG or JPEG.
+- A result lists the pages it shows as `preview_pages`, and its `note` names the pages not shown and how to get a link for a person.
+
+### Changed
+
+- Wrong types, bad dates, unknown and missing top-level data fields are reported together, with the allowed names for an unknown field. Other schema errors follow once these are fixed.
+- An argument the tool does not have stops the call, and the answer lists the valid names. Before, it was dropped and the call reported success.
+- An argument of the wrong type is named in the error.
+- Markdown headings and bold, a plain `$` and an email address in the source get a hint that says what to write.
+- A template uploaded without `fixture.json` gets a warning that it was not test-rendered.
+- `typst_compile` without content asks only for `source` or `files`.
+- The descriptions say that a default date is the UTC date, that at most 4 pages are shown and that a render warns about a missing font.
 
 ### Fixed
 
+- Characters that no installed font has are listed in a warning. They were printed as empty boxes without a word. Text inside an SVG image is not checked.
+- An invoice prints a unit price with up to 6 decimals. 0.085 was printed as 0.09.
+- A date that does not exist, such as 30 February, is reported with its field.
+- An image uploaded over REST without an image `Content-Type` is stored as an image.
 - An SVG nested thousands of levels deep gets a compile error instead of an internal error (roxmltree 0.21.3).
 - An error no longer repeats an oversized argument in full.
 

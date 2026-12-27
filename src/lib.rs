@@ -10,6 +10,7 @@
 //! from accumulating. See [`worker`] for why that is not optional.
 
 pub mod api;
+pub mod arguments;
 pub mod audit;
 pub mod auth;
 pub mod bundle;

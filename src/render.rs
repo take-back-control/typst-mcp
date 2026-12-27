@@ -23,8 +23,8 @@ use crate::signing::Signer;
 use crate::spawn::{CompileService, CompileSlot, SpawnError};
 use crate::store::{Entry, Kind, Meta, Store, StoreError};
 use crate::templates::{
-    Catalog, STORED_ARCHIVE, SourceMap, Summary, Template, TemplateError, TemplateKind,
-    uploaded_file,
+    Catalog, RESERVED_PREFIX, STORED_ARCHIVE, SourceMap, Summary, Template, TemplateError,
+    TemplateKind, uploaded_file,
 };
 use crate::worker::cpu_seconds;
 
@@ -46,6 +46,9 @@ pub struct RenderRequest {
     /// Text replacements for existing files inside a named template.
     #[serde(default)]
     pub overrides: Vec<InputFile>,
+    /// Files added beside a named template. The REST API has `assets` for this.
+    #[serde(skip)]
+    pub template_files: Vec<InputFile>,
 
     /// Shorthand for a single `main.typ`.
     #[serde(default)]
@@ -402,6 +405,9 @@ impl RenderService {
             };
             Some(template.assemble(&data, body, Vec::new(), self.config.max_bundle_bytes)?)
         } else {
+            warnings.push(
+                "not test-rendered: include fixture.json (and fixture.body.typ) to check it".into(),
+            );
             template.schema_check(self.config.max_bundle_bytes)?
         };
         if let Some(assembled) = assembled {
@@ -479,10 +485,16 @@ impl RenderService {
             return Err(RenderError::OverridesWithoutTemplate);
         }
 
-        let assets = self.load_assets(tenant, &request.assets)?;
+        let mut assets = self.load_assets(tenant, &request.assets)?;
 
         if let Some(name) = &request.template {
             let template = self.template(tenant, name)?;
+            for file in &request.template_files {
+                if file.path.starts_with(RESERVED_PREFIX) {
+                    return Err(TemplateError::ReservedName(file.path.clone()).into());
+                }
+                assets.push(BundleFile::text(&file.path, &file.text));
+            }
             let data = request.data.clone().unwrap_or(serde_json::json!({}));
             let overrides = request
                 .overrides

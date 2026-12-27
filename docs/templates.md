@@ -99,7 +99,8 @@ All of `data` is also there as a file: `#let data = json("data.json")`.
 - `fixture.body.typ`: example `body` for a `wrapper`.
 
 `typst_template_schema` returns all three. An upload with a fixture is compiled before it is
-stored; without `fixture.body.typ` a `wrapper` is compiled with an empty body.
+stored, and one without any fixture is stored untested, with a warning. Without
+`fixture.body.typ` a `wrapper` is compiled with an empty body.
 
 File names may not start with `__`. A template has at most 64 files and
 `TYPST_MCP_MAX_BUNDLE_BYTES`; its name, version, description, notice and field names

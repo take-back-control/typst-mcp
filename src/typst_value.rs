@@ -14,6 +14,7 @@
 use std::fmt::Write as _;
 
 use thiserror::Error;
+use typst_library::foundations::Datetime;
 
 /// A value that can be written into generated Typst source.
 #[derive(Debug, Clone, PartialEq)]
@@ -169,9 +170,11 @@ pub fn parse_date(text: &str) -> Option<TypstValue> {
     let year: i32 = parts.next()?.parse().ok()?;
     let month: u8 = parts.next()?.parse().ok()?;
     let day: u8 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if parts.next().is_some() {
         return None;
     }
+    // Refuses days the month does not have.
+    Datetime::from_ymd(year, month, day)?;
     Some(TypstValue::Date { year, month, day })
 }
 
@@ -302,6 +305,8 @@ mod tests {
             "2026-13-01",
             "2026-00-01",
             "2026-08-32",
+            "2026-02-30",
+            "2026-02-29",
             "2026-08",
             "2026-08-15-01",
             "x-y-z",

@@ -1080,6 +1080,115 @@ async fn preview_pages_are_capped_even_when_many_are_requested() {
     assert!(images_in(&result).len() <= 4, "over the preview cap");
 }
 
+/// Call one tool as Alice.
+async fn call_tool(
+    server: &TestServer,
+    name: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let params = serde_json::json!({ "name": name, "arguments": arguments });
+    server
+        .call(&server.idp.token("alice"), "tools/call", params)
+        .await
+}
+
+#[tokio::test]
+async fn a_result_says_which_pages_it_shows_and_who_can_open_the_url() {
+    let server = TestServer::start().await;
+    let result = call_tool(
+        &server,
+        "typst_compile",
+        serde_json::json!({
+            "source": "a #pagebreak() b #pagebreak() c", "preview_pages": [2, 9, 0]
+        }),
+    )
+    .await;
+    let answer = json_content_of(&result);
+    assert_eq!(images_in(&result).len(), 1);
+    assert_eq!(answer["preview_pages"], serde_json::json!([2]));
+    let note = answer["note"].as_str().expect("note");
+    assert!(note.contains("not shown: 1, 3;"), "{note}");
+    assert!(note.contains("typst_link"), "{note}");
+}
+
+#[tokio::test]
+async fn a_picture_can_be_added_to_a_template_render() {
+    let server = TestServer::start().await;
+    let render = |path: &str| {
+        serde_json::json!({
+            "template": "letter",
+            "data": { "sender": "Mei Tan", "recipient": ["Marco Rossi"] },
+            "body": "#image(\"logo.svg\")",
+            "files": [{
+                "path": path,
+                "text": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>",
+            }],
+        })
+    };
+    let result = call_tool(&server, "typst_render", render("logo.svg")).await;
+    assert_eq!(json_content_of(&result)["pages"], 1, "{result}");
+    // Neither the template's own files nor the generated ones can be replaced.
+    for path in ["letter.typ", "__schema.json", "__other.svg"] {
+        let result = call_tool(&server, "typst_render", render(path)).await;
+        let message = error_envelope_of(&result)["message"].to_string();
+        assert!(message.contains(path), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn wrong_arguments_are_named() {
+    let server = TestServer::start().await;
+    let result = call_tool(
+        &server,
+        "typst_compile",
+        serde_json::json!({ "source": "Hi", "preview_page": 2 }),
+    )
+    .await;
+    assert_eq!(result["isError"], true, "{result}");
+    let text = text_of(&result);
+    assert!(text.contains("no argument `preview_page`"), "{text}");
+    assert!(text.contains("`preview_pages`"), "{text}");
+
+    let result = call_tool(
+        &server,
+        "typst_render",
+        serde_json::json!({ "template": "letter", "data": "{}", "preview_pages": "1" }),
+    )
+    .await;
+    let text = text_of(&result);
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(text.contains("`data`: expected object"), "{text}");
+    assert!(text.contains("`preview_pages`: expected array"), "{text}");
+
+    let result = call_tool(&server, "typst_compile", serde_json::json!({})).await;
+    let text = text_of(&result);
+    assert!(text.contains("provide `source` or `files`"), "{text}");
+    assert!(!text.contains("template"), "{text}");
+}
+
+#[tokio::test]
+async fn an_upload_without_a_fixture_says_it_was_not_tested() {
+    let server = TestServer::start().await;
+    let upload = |fixture: bool| {
+        let mut files = vec![
+            serde_json::json!({
+                "path": "template.toml",
+                "text": "name = \"memo\"\nkind = \"wrapper\"\nentrypoint = \"memo.typ\"\nwrapper_fn = \"memo\"\n"
+            }),
+            serde_json::json!({ "path": "memo.typ", "text": "#let memo(body) = body" }),
+        ];
+        if fixture {
+            files.push(serde_json::json!({ "path": "fixture.json", "text": "{}" }));
+        }
+        serde_json::json!({ "name": "memo", "files": files })
+    };
+    let result = call_tool(&server, "typst_upload_template", upload(false)).await;
+    let warnings = json_content_of(&result)["warnings"].to_string();
+    assert!(warnings.contains("not test-rendered"), "{warnings}");
+    let result = call_tool(&server, "typst_upload_template", upload(true)).await;
+    assert_eq!(json_content_of(&result)["warnings"], serde_json::json!([]));
+}
+
 /// A client that speaks an older MCP revision must still get the tool list.
 ///
 /// Grok Bot and Cursor negotiate 2025-06-18 / 2025-11-25: they open with an

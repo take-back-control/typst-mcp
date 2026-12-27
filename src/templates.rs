@@ -40,7 +40,7 @@ pub const BODY_DISPLAY_NAME: &str = "body.typ";
 pub const STORED_ARCHIVE: &str = "template.tar";
 
 /// Prefix reserved for generated files.
-const RESERVED_PREFIX: &str = "__";
+pub(crate) const RESERVED_PREFIX: &str = "__";
 const MAX_ARCHIVE_OVERHEAD_BYTES: usize = 256 * 1024;
 const MAX_SCHEMA_ERRORS: usize = 16;
 const MAX_SCHEMA_DIAGNOSTIC_BYTES: usize = 8 * 1024;
@@ -277,6 +277,9 @@ pub enum TemplateError {
     SchemaViolation(String),
     #[error("field {field:?}: {message}")]
     BadArg { field: String, message: String },
+    /// Several problems in `data`, found before the schema is checked.
+    #[error("{0}")]
+    BadData(String),
     #[error("template {name:?} is a {kind} template: {message}")]
     WrongKind {
         name: String,
@@ -807,15 +810,61 @@ impl Template {
         data: &serde_json::Value,
     ) -> Result<Vec<(String, TypstValue)>, TemplateError> {
         let mut out = Vec::new();
+        let mut problems = Vec::new();
         for (field, spec) in &self.manifest.args {
             let Some(raw) = data.get(field) else { continue };
             if raw.is_null() {
                 continue;
             }
-            let value = convert(field, spec, raw)?;
-            out.push((spec.arg.clone(), value));
+            match convert(field, spec, raw) {
+                Ok(value) => out.push((spec.arg.clone(), value)),
+                Err(error) => problems.push(error.to_string()),
+            }
         }
-        Ok(out)
+        problems.extend(self.unknown_fields(data));
+        if problems.is_empty() {
+            return Ok(out);
+        }
+        // The schema is checked only later, so name what it would ask for next.
+        problems.extend(self.lacking_fields(data));
+        let mut message = BoundedMessage::new(MAX_SCHEMA_DIAGNOSTIC_BYTES);
+        let _ = message.write_str(&problems.join("; "));
+        Err(TemplateError::BadData(message.value))
+    }
+
+    /// Names the keys of `data` that the schema refuses, with those it allows.
+    fn unknown_fields(&self, data: &serde_json::Value) -> Option<String> {
+        let schema = self.schema.as_ref()?;
+        if schema["additionalProperties"] != false || schema.get("patternProperties").is_some() {
+            return None;
+        }
+        let allowed = self.data_fields();
+        let unknown: Vec<String> = data
+            .as_object()?
+            .keys()
+            .filter(|key| !allowed.contains(key.as_str()))
+            .take(MAX_SCHEMA_ERRORS)
+            .map(|key| format!("`{key:.64}`"))
+            .collect();
+        (!unknown.is_empty()).then(|| {
+            let allowed: Vec<&str> = allowed.into_iter().collect();
+            format!(
+                "unknown field {}; allowed: {}",
+                unknown.join(", "),
+                allowed.join(", ")
+            )
+        })
+    }
+
+    fn lacking_fields(&self, data: &serde_json::Value) -> Vec<String> {
+        let required = self.schema.as_ref().and_then(|s| s["required"].as_array());
+        required
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .filter(|field| data.get(field).is_none())
+            .map(|field| format!("field {field:?} is required"))
+            .collect()
     }
 }
 
@@ -893,7 +942,7 @@ fn convert(
         ArgKind::Date => raw
             .as_str()
             .and_then(parse_date)
-            .ok_or_else(|| bad("expected a date as YYYY-MM-DD".into())),
+            .ok_or_else(|| bad("expected a real date as YYYY-MM-DD".into())),
         ArgKind::Strings => {
             let items = raw
                 .as_array()
@@ -1491,6 +1540,34 @@ type = "strings"
                 .to_string();
             assert!(err.contains(expected), "expected {expected:?} in {err:?}");
         }
+    }
+
+    #[test]
+    fn all_problems_with_the_data_come_at_once() {
+        let (_dir, mut template) = load_demo();
+        let data = serde_json::json!({ "date": "2026-02-30", "theme": 5, "to": "x" });
+        let problems = |template: &Template| {
+            template
+                .generate_main(&data)
+                .expect_err("must refuse")
+                .to_string()
+        };
+        // This schema permits other fields, which the template can read from data.json.
+        assert_eq!(
+            problems(&template),
+            "field \"date\": expected a real date as YYYY-MM-DD; \
+             field \"theme\": expected a string; field \"title\" is required"
+        );
+        template.schema.as_mut().unwrap()["additionalProperties"] = false.into();
+        assert!(
+            problems(&template)
+                .contains("; unknown field `to`; allowed: address, date, theme, title; "),
+            "{}",
+            problems(&template)
+        );
+        let long = serde_json::json!({ "x".repeat(100_000): 1 });
+        let error = template.generate_main(&long).expect_err("must refuse");
+        assert!(error.to_string().len() < 300);
     }
 
     #[test]

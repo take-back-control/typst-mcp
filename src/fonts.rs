@@ -9,8 +9,7 @@ use typst_library::text::{Font, FontBook};
 /// A font family as reported to callers.
 ///
 /// Exists so a model can look up what is actually installed instead of guessing a
-/// name: `#set text(font: "Helvetica")` that silently falls back is the single most
-/// common way a document comes out subtly wrong.
+/// name: `#set text(font: "Helvetica")` falls back to another font with only a warning.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct FontFamily {
     pub name: String,
