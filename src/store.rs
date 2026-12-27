@@ -44,6 +44,15 @@ impl Kind {
         }
     }
 
+    /// What a caller knows it as.
+    const fn noun(self) -> &'static str {
+        match self {
+            Self::Output => "job",
+            Self::Asset => "asset",
+            Self::Template => "template",
+        }
+    }
+
     /// The id prefix, which makes an id self-describing and keeps the namespaces
     /// disjoint — a template id can never be mistaken for an output id.
     pub fn prefix(self) -> &'static str {
@@ -98,14 +107,14 @@ impl Limits {
 /// Why a store operation failed.
 #[derive(Debug, Error)]
 pub enum StoreError {
-    #[error("{kind:?} {id:?} was not found")]
+    #[error("{} {id:?} was not found", kind.noun())]
     NotFound { kind: Kind, id: String },
     /// Distinct from `NotFound` on purpose: a caller — especially a model — reads a
     /// 404 as "wrong id" and retries the same one forever, where "expired" tells it to
     /// produce the thing again.
-    #[error("{kind:?} {id:?} has expired; create it again")]
+    #[error("{} {id:?} has expired; create it again", kind.noun())]
     Expired { kind: Kind, id: String },
-    #[error("{id:?} is not a valid {kind:?} id")]
+    #[error("{id:?} is not a {} id; those start with `{}`", kind.noun(), kind.prefix())]
     BadId { kind: Kind, id: String },
     #[error("storing {size} bytes would exceed the {limit} byte limit for this tenant")]
     TenantFull { size: u64, limit: u64 },

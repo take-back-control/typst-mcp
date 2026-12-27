@@ -61,7 +61,8 @@ pub struct RenderArgs {
     /// templates, refused for `data` templates.
     ///
     /// Write ordinary Typst: `= Chapter`, `== Section`, `- bullet`, `#figure(..)`.
-    /// The template's own helpers and brand colours are in scope.
+    /// The template's own helpers and brand colours are in scope. For the plain
+    /// characters write `\$`, `\#` and `\@`.
     #[serde(default)]
     pub body: Option<String>,
     /// `sys.inputs` values available to the template. Strings only, per Typst.
@@ -77,7 +78,8 @@ pub struct RenderArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CompileArgs {
-    /// A complete Typst document, shorthand for one `main.typ` file.
+    /// A complete Typst document, shorthand for one `main.typ` file. For the
+    /// plain characters write `\$`, `\#` and `\@`.
     #[serde(default)]
     pub source: Option<String>,
     /// A multi-file text bundle. SVG images work; binary files do not.
