@@ -121,7 +121,17 @@ fn add_markdown_hint(message: &str, text: &str, at: usize, hints: &mut Vec<Strin
 /// Most diagnostics reported for one compile. A document can produce one per loop step.
 const MAX_DIAGNOSTICS: usize = 50;
 
-/// Keep the first [`MAX_DIAGNOSTICS`] and say how many were left out.
+/// Characters kept of one message or hint. `panic` and `assert` print whole values.
+const MAX_MESSAGE_CHARS: usize = 2000;
+
+fn shorten(text: &mut String) {
+    if let Some((at, _)) = text.char_indices().nth(MAX_MESSAGE_CHARS) {
+        text.truncate(at);
+        text.push('…');
+    }
+}
+
+/// Keep the first [`MAX_DIAGNOSTICS`] and say how many were left out; cut long messages.
 pub fn cap(mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
     let omitted = diagnostics.len().saturating_sub(MAX_DIAGNOSTICS);
     if omitted > 0 {
@@ -130,6 +140,10 @@ pub fn cap(mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
             Severity::Warning,
             format!("{omitted} more diagnostics omitted"),
         ));
+    }
+    for diagnostic in &mut diagnostics {
+        shorten(&mut diagnostic.message);
+        diagnostic.hints.iter_mut().for_each(shorten);
     }
     diagnostics
 }
@@ -160,6 +174,14 @@ mod tests {
             Err(error) => error.diagnostics(),
         };
         diagnostics.into_iter().flat_map(|d| d.hints).collect()
+    }
+
+    #[test]
+    fn a_long_message_is_cut() {
+        let long = super::Diagnostic::bare(super::Severity::Error, "ü".repeat(5000));
+        let message = &super::cap(vec![long])[0].message;
+        assert_eq!(message.chars().count(), super::MAX_MESSAGE_CHARS + 1);
+        assert!(message.ends_with('…'));
     }
 
     #[test]
