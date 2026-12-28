@@ -115,7 +115,7 @@ fn execute(job: &Job) -> JobResult {
     match compile(&bundle, fonts, &options) {
         Ok(out) => {
             if let Err(err) = std::fs::write(job.output_dir.join(PDF_NAME), &out.pdf) {
-                return internal(format!("could not write staged PDF: {err}"));
+                return unwritten("PDF", &err);
             }
             let mut previews = Vec::with_capacity(out.previews.len());
             for preview in out.previews {
@@ -123,7 +123,7 @@ fn execute(job: &Job) -> JobResult {
                     job.output_dir.join(preview_filename(preview.page)),
                     &preview.png,
                 ) {
-                    return internal(format!("could not write staged preview: {err}"));
+                    return unwritten("preview", &err);
                 }
                 previews.push(JobPreview {
                     page: preview.page,
@@ -147,6 +147,14 @@ fn execute(job: &Job) -> JobResult {
 fn internal(message: String) -> JobResult {
     eprintln!("worker: {message}");
     JobResult::Internal
+}
+
+fn unwritten(what: &str, error: &std::io::Error) -> JobResult {
+    let result = internal(format!("could not write staged {what}: {error}"));
+    if error.kind() == std::io::ErrorKind::StorageFull {
+        return JobResult::StorageFull;
+    }
+    result
 }
 
 /// Cap the worker's address space.

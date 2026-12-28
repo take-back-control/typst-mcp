@@ -112,6 +112,8 @@ pub enum JobResult {
     /// Staging or output I/O failed. Details stay on worker stderr and never become a
     /// caller-visible document error.
     Internal,
+    /// No space was left for the PDF or a preview.
+    StorageFull,
 }
 
 /// Write a length-prefixed JSON frame.

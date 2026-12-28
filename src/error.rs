@@ -34,6 +34,7 @@ pub enum ErrorCode {
     Timeout,
     Overloaded,
     QuotaExceeded,
+    StorageFull,
     Internal,
 }
 
@@ -155,6 +156,20 @@ impl ApiError {
             "the server could not complete this request",
         )
     }
+
+    /// The kind of an I/O error names no path, so the log may have it.
+    fn io(kind: &'static str, source: &std::io::Error) -> Self {
+        let cause = source.kind();
+        tracing::error!(kind, %cause, "file error");
+        if cause == std::io::ErrorKind::StorageFull {
+            return Self::new(
+                StatusCode::INSUFFICIENT_STORAGE,
+                ErrorCode::StorageFull,
+                "the disk of the server is full; nothing was stored. The person who runs the server has to free space",
+            );
+        }
+        Self::internal(kind)
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -183,7 +198,7 @@ impl From<StoreError> for ApiError {
                 ErrorCode::QuotaExceeded,
                 error.to_string(),
             ),
-            StoreError::Io { .. } => Self::internal("store_io"),
+            StoreError::Io { ref source, .. } => Self::io("store_io", source),
         }
     }
 }
@@ -297,7 +312,7 @@ impl From<RenderError> for ApiError {
                 "too many compiles are in flight; retry shortly",
             ),
             RenderError::Spawn(_) => Self::internal("compile_worker"),
-            RenderError::Workspace(_) => Self::internal("compile_workspace"),
+            RenderError::Workspace(source) => Self::io("compile_workspace", &source),
             RenderError::Protocol(_) => Self::internal("compile_protocol"),
         }
     }
@@ -362,6 +377,27 @@ mod tests {
         });
         assert_eq!(error.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(error.envelope().diagnostics, vec![diagnostic]);
+    }
+
+    #[test]
+    fn a_full_disk_is_named() {
+        let full = || io::Error::from(io::ErrorKind::StorageFull);
+        for error in [
+            ApiError::from(RenderError::Workspace(full())),
+            ApiError::from(StoreError::Io {
+                path: PathBuf::from("/data/secret"),
+                source: full(),
+            }),
+        ] {
+            assert_eq!(error.status(), StatusCode::INSUFFICIENT_STORAGE);
+            assert!(
+                error
+                    .envelope()
+                    .message
+                    .contains("disk of the server is full")
+            );
+            assert!(!error.envelope().message.contains("secret"));
+        }
     }
 
     #[test]

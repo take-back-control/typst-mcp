@@ -303,6 +303,9 @@ impl RenderService {
             JobResult::SchemaViolation { message } => {
                 Err(TemplateError::SchemaViolation(message).into())
             }
+            JobResult::StorageFull => Err(RenderError::Workspace(
+                std::io::ErrorKind::StorageFull.into(),
+            )),
             JobResult::Internal => Err(RenderError::Protocol(
                 "compile worker could not process its staged files".into(),
             )),

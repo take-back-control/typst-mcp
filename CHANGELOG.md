@@ -8,6 +8,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 - An error about a field inside an argument reads "The tool did not run: …" and names each valid field once.
 - The start page and the README name the current menus of Claude and ChatGPT.
+- When the disk of the server is full, the error says so (HTTP 507, `storage_full`) and the log names the cause. Before, it was "could not complete this request".
 - A call that lacks fields inside an object or a list is told all of them at once.
 - A template without a schema warns about data fields that it does not use. Before, a misspelt one was dropped without a word.
 
