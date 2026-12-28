@@ -6,6 +6,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Changed
 
+- The start page and the README name the current menus of Claude and ChatGPT.
 - A call that lacks fields inside an object or a list is told all of them at once.
 - A template without a schema warns about data fields that it does not use. Before, a misspelt one was dropped without a word.
 
