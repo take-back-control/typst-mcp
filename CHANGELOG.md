@@ -16,6 +16,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 - `documentation`: long words in tables are hyphenated instead of printed over each other. A long name in backticks still needs a wider column.
 - `invoice`: amounts in currencies such as JPY have no decimals, and those in KWD or TND have three.
 - A schema error gives the reason and leaves out a long value.
+- An uploaded template that is called by its name gets its id in the error, and a bundle without `main.typ` is told to use `main`.
 
 ## [0.7.0] - 2026-12-28
 

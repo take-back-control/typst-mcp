@@ -150,7 +150,7 @@ pub enum BundleError {
     TooLarge { actual: usize, limit: usize },
     #[error("duplicate path {0:?}")]
     Duplicate(String),
-    #[error("entrypoint {0:?} is not in the bundle")]
+    #[error("entrypoint {0:?} is not in the bundle; give the path of one of its files in `main`")]
     MissingMain(String),
 }
 

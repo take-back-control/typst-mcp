@@ -1187,6 +1187,10 @@ async fn an_upload_without_a_fixture_says_it_was_not_tested() {
     assert!(warnings.contains("not test-rendered"), "{warnings}");
     let result = call_tool(&server, "typst_upload_template", upload(true)).await;
     assert_eq!(json_content_of(&result)["warnings"], serde_json::json!([]));
+    let id = json_content_of(&result)["id"].as_str().unwrap().to_owned();
+    let by_name = serde_json::json!({ "template": "memo", "body": "Hi" });
+    let refused = call_tool(&server, "typst_render", by_name).await;
+    assert!(refused.to_string().contains(&id), "{refused}");
 }
 
 /// A client that speaks an older MCP revision must still get the tool list.

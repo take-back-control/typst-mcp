@@ -244,12 +244,23 @@ impl From<TemplateError> for ApiError {
 impl From<RenderError> for ApiError {
     fn from(error: RenderError) -> Self {
         match error {
-            RenderError::UnknownTemplate { name, available } => {
+            RenderError::UnknownTemplate {
+                name,
+                available,
+                uploaded,
+            } => {
                 let names: Vec<&str> = available
                     .split(", ")
                     .filter(|name| !name.is_empty())
                     .collect();
-                Self::unknown_template(&name, &names)
+                let mut error = Self::unknown_template(&name, &names);
+                if !uploaded.is_empty() {
+                    let ids = uploaded.join(", ");
+                    let message =
+                        format!("the uploaded template {name:?} is used by its id: {ids}");
+                    error.envelope.message = message;
+                }
+                error
             }
             RenderError::Ambiguous
             | RenderError::Empty

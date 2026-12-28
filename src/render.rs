@@ -123,7 +123,12 @@ pub struct UploadedTemplate {
 #[derive(Debug, Error)]
 pub enum RenderError {
     #[error("no template named {name:?}; available: {available}")]
-    UnknownTemplate { name: String, available: String },
+    UnknownTemplate {
+        name: String,
+        available: String,
+        /// The ids of the caller's uploaded templates with this name.
+        uploaded: Vec<String>,
+    },
     #[error("specify either `template` or `source`/`files`, not both")]
     Ambiguous,
     #[error("nothing to render: provide `template`, `source`, or `files`")]
@@ -324,6 +329,12 @@ impl RenderService {
         Err(RenderError::UnknownTemplate {
             name: reference.to_owned(),
             available: self.template_names(tenant).join(", "),
+            uploaded: self
+                .ephemeral_templates(tenant)
+                .into_iter()
+                .filter(|(_, summary)| summary.name == reference)
+                .map(|(entry, _)| entry.id)
+                .collect(),
         })
     }
 
