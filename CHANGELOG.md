@@ -12,6 +12,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Fixed
 
+- **Security:** an uploaded font that contains SVG pictures is refused. Typst read the pictures it names from the disk of the server, so a signed-in user could see image files whose path they knew.
 - A warning names an SVG with a picture inside that cannot be read. Before, the picture was missing without a word.
 - `documentation`: long words in tables are hyphenated instead of printed over each other. A long name in backticks still needs a wider column.
 - `invoice`: amounts in currencies such as JPY have no decimals, and those in KWD or TND have three.

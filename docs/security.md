@@ -19,7 +19,8 @@ resource-limited subprocess for every compile.
   an IPC frame. They start with a cleared environment, inherit no application or cloud
   credentials, enforce a memory ceiling and are killed at the deadline.
 - `BundleWorld` resolves only files present in the validated bundle. It exposes no OS
-  filesystem, package downloader or network resolver to Typst.
+  filesystem, package downloader or network resolver to Typst. A font with an `SVG ` table
+  is refused, because Typst reads the files its pictures name from disk.
 - Output links either require the same authenticated tenant or carry a short-lived HMAC
   signature. Expired links are `410 Gone`; a wrong signature gets the same 404 as an unknown document.
 

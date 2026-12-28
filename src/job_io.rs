@@ -146,7 +146,7 @@ impl PreparedJob {
     }
 }
 
-fn is_font_path(path: &str) -> bool {
+pub(crate) fn is_font_path(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())

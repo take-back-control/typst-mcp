@@ -148,6 +148,8 @@ pub enum BundleError {
     TooManyFiles { count: usize },
     #[error("bundle is {actual} bytes; the limit is {limit}")]
     TooLarge { actual: usize, limit: usize },
+    #[error("font {0:?} contains SVG pictures, which are not allowed; use a font without them")]
+    PictureFont(String),
     #[error("duplicate path {0:?}")]
     Duplicate(String),
     #[error("entrypoint {0:?} is not in the bundle; give the path of one of its files in `main`")]
@@ -196,6 +198,14 @@ impl Bundle {
                 path: file.path.clone(),
                 source,
             })?;
+            // Typst reads the files that a picture in a font's `SVG ` table names
+            // from the disk of the server. The table may be compressed, so a font
+            // that has one is refused as a whole.
+            if crate::job_io::is_font_path(&path)
+                && file.content.as_bytes().windows(4).any(|tag| tag == b"SVG ")
+            {
+                return Err(BundleError::PictureFont(path));
+            }
             // Two different raw spellings can normalise to the same path, so this
             // has to be checked after normalisation, not before.
             if map.insert(path.clone(), file.content).is_some() {
@@ -259,6 +269,31 @@ mod tests {
         for path in ["main.typ", "assets/logo.svg", "a/b/c/d.json", "My File.typ"] {
             assert_eq!(normalise_path(path).as_deref(), Ok(path), "{path}");
         }
+    }
+
+    #[test]
+    fn rejects_a_font_with_pictures() {
+        for (path, refused) in [
+            ("f/a.TTF", true),
+            ("a.otf", true),
+            ("a.ttc", true),
+            ("a.txt", false),
+        ] {
+            let files = vec![
+                BundleFile::text("main.typ", ""),
+                BundleFile::text(path, "\0\u{1}\0\0\0\u{1}SVG \0\0"),
+            ];
+            let error = Bundle::new("main.typ", files, BTreeMap::new(), 1000).err();
+            assert_eq!(
+                error,
+                refused.then(|| BundleError::PictureFont(path.into()))
+            );
+        }
+        let plain = vec![
+            BundleFile::text("main.typ", ""),
+            BundleFile::binary("a.ttf", *b"glyf"),
+        ];
+        assert!(Bundle::new("main.typ", plain, BTreeMap::new(), 1000).is_ok());
     }
 
     #[test]
