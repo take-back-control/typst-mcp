@@ -54,10 +54,11 @@ exactly as a name that does not exist, and metrics and audit logs record it only
 ## Quick start
 
 ```sh
-docker run --rm -p 3000:3000 --env-file .env -v typst-data:/data ghcr.io/take-back-control/typst-mcp:latest
+docker run --rm --platform linux/amd64 -p 3000:3000 --env-file .env -v typst-data:/data ghcr.io/take-back-control/typst-mcp:latest
 ```
 
 [`.env.example`](.env.example) lists every variable; copy it to `.env` and fill it in first.
+The image is `linux/amd64` only. On an ARM machine, such as an Apple silicon Mac, Docker has to emulate it.
 
 Then add `https://<your-host>/mcp` as a remote MCP server in your client. `/mcp` exists
 only when `TYPST_MCP_OIDC_ISSUER` is set; with API keys alone the server offers just the
@@ -155,7 +156,7 @@ REST API is not affected.
 To check your settings without starting the server:
 
 ```sh
-docker run --rm --env-file .env ghcr.io/take-back-control/typst-mcp:latest --check-config
+docker run --rm --platform linux/amd64 --env-file .env ghcr.io/take-back-control/typst-mcp:latest --check-config
 ```
 
 ## Security
@@ -188,7 +189,7 @@ a `Recreate` rollout is the tested shape. CI builds the image, scans it and runs
 | | |
 |---|---|
 | MCP protocol | 2026-07-28 with `server/discover`, plus 2024-11-05 to 2025-11-25 via `initialize` |
-| SDK | rmcp 3.9.0 |
+| SDK | rmcp 3 |
 | Rust | 1.93 |
 
 ## Development
