@@ -1112,6 +1112,35 @@ async fn a_result_says_which_pages_it_shows_and_who_can_open_the_url() {
 }
 
 #[tokio::test]
+async fn a_link_says_when_it_ends_and_that_it_is_shorter_than_asked() {
+    let server = TestServer::start().await;
+    let made = call_tool(
+        &server,
+        "typst_compile",
+        serde_json::json!({ "source": "Hello" }),
+    )
+    .await;
+    let made = json_content_of(&made);
+    assert!(
+        made["note"]
+            .as_str()
+            .expect("note")
+            .contains("is kept until 20")
+    );
+    for (ttl, cut) in [(1, false), (604_800, true)] {
+        let link = call_tool(
+            &server,
+            "typst_link",
+            serde_json::json!({ "job_id": made["job_id"], "ttl_seconds": ttl }),
+        )
+        .await;
+        let link = json_content_of(&link);
+        assert!(link["expires"].as_str().expect("expires").ends_with(" UTC"));
+        assert_eq!(link.get("note").is_some(), cut, "{link}");
+    }
+}
+
+#[tokio::test]
 async fn a_picture_can_be_added_to_a_template_render() {
     let server = TestServer::start().await;
     let render = |path: &str| {

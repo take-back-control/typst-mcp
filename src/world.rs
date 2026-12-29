@@ -196,6 +196,13 @@ pub fn utc_today() -> Option<Datetime> {
     Datetime::from_ymd(year, month, day)
 }
 
+/// Unix seconds as people read them, such as `2026-12-29 09:20 UTC`.
+pub fn utc_minute(secs: u64) -> String {
+    let (year, month, day) = civil_from_days((secs / 86_400) as i64);
+    let (hour, minute) = (secs / 3600 % 24, secs / 60 % 60);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
 /// Days since the Unix epoch → (year, month, day).
 ///
 /// Howard Hinnant's `civil_from_days`, which is exact for the whole proleptic
@@ -274,6 +281,12 @@ mod tests {
         let id = project_file("data.json").unwrap();
         assert!(w.file(id).is_ok(), "readable as bytes");
         assert!(w.source(id).is_err(), "not parsed as Typst");
+    }
+
+    #[test]
+    fn a_time_is_written_for_people() {
+        assert_eq!(utc_minute(0), "1970-01-01 00:00 UTC");
+        assert_eq!(utc_minute(1_709_251_199), "2024-02-29 23:59 UTC");
     }
 
     #[test]

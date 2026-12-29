@@ -36,6 +36,7 @@ use crate::render::{InputFile, RenderRequest, RenderService};
 use crate::templates::Template;
 use crate::tool_access::ToolAccess;
 use crate::views;
+use crate::world::utc_minute;
 
 /// The protocol revision this server speaks.
 ///
@@ -151,8 +152,8 @@ pub struct FontArgs {
 pub struct LinkArgs {
     /// A `job_id` from a previous render.
     pub job_id: String,
-    /// How long the link should stay valid, at least 1. Clamped to the server's maximum
-    /// and to the document's own lifetime.
+    /// How long the link should stay valid, at least 1. Without it, as long as the server
+    /// allows; the answer says until when. Never longer than the document is kept.
     #[serde(default)]
     pub ttl_seconds: Option<u64>,
 }
@@ -506,7 +507,21 @@ impl TypstMcp {
             .link(&self.tenant(&ctx)?, &args.job_id, args.ttl_seconds)
         {
             Ok((url, expires_at)) => {
-                json_result(serde_json::json!({ "url": url, "expires_at": expires_at }))
+                let mut answer = serde_json::json!({
+                    "url": url,
+                    "expires_at": expires_at,
+                    "expires": utc_minute(expires_at),
+                });
+                let asked = args
+                    .ttl_seconds
+                    .map(|ttl| crate::signing::now().saturating_add(ttl));
+                if asked.is_some_and(|end| end > expires_at + 1) {
+                    answer["note"] = "The link ends earlier than asked: this is the longest the \
+                                      server allows. Tell the person to save the document before \
+                                      then."
+                        .into();
+                }
+                json_result(answer)
             }
             Err(err) => ApiError::from(err).into_mcp_result(),
         }
@@ -546,7 +561,7 @@ impl TypstMcp {
                     "url": result.url,
                     "pages": result.pages,
                     "preview_pages": shown,
-                    "note": result_note(result.pages, &shown),
+                    "note": result_note(result.pages, &shown, result.expires_at),
                     "bytes": result.bytes,
                     "expires_at": result.expires_at,
                     "diagnostics": result.diagnostics,
@@ -634,7 +649,8 @@ impl ServerHandler for TypstMcp {
             .with_instructions(
                 "Renders branded PDFs with Typst.\n\n\
                  Start with `typst_templates` to see what is available, then \
-                 `typst_template_schema` for the one you want. `typst_render` takes the \
+                 `typst_template_schema` for the one you want; for a one-off page without a \
+                 template, use `typst_compile`. `typst_render` takes the \
                  template's metadata as `data` and, for a `wrapper` template, your content as \
                  `body` — ordinary Typst markup, with the template's colours and \
                  helpers already in scope.\n\n\
@@ -658,10 +674,12 @@ fn clamp_pages(pages: Option<Vec<usize>>) -> Option<Vec<usize>> {
 
 /// What the result itself does not show: who can open `url`, and which pages have no
 /// picture.
-fn result_note(pages: usize, shown: &[usize]) -> String {
-    let mut note = "`url` needs the caller's token; for a link a person can open, call \
-                    typst_link with job_id."
-        .to_owned();
+fn result_note(pages: usize, shown: &[usize], expires_at: u64) -> String {
+    let mut note = format!(
+        "`url` needs the caller's token; for a link a person can open, call typst_link with \
+         job_id. The document is kept until {}.",
+        utc_minute(expires_at)
+    );
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     for page in (1..=pages).filter(|page| !shown.contains(page)) {
         match ranges.last_mut() {
@@ -833,9 +851,9 @@ mod tests {
 
     #[test]
     fn the_note_names_the_pages_without_a_picture() {
-        assert!(!result_note(1, &[1]).contains("not shown"));
-        assert!(result_note(7, &[2, 5]).contains("not shown: 1, 3-4, 6-7;"));
-        assert!(result_note(3, &[]).contains("not shown: 1-3;"));
+        assert!(!result_note(1, &[1], 0).contains("not shown"));
+        assert!(result_note(7, &[2, 5], 0).contains("not shown: 1, 3-4, 6-7;"));
+        assert!(result_note(3, &[], 0).contains("not shown: 1-3;"));
     }
 
     #[test]

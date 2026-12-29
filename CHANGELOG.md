@@ -10,6 +10,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Changed
 
+- `typst_link` gives the end of a link as a readable time, and says when the link is shorter than asked. A render says until when the document is kept.
 - An error about a field inside an argument reads "The tool did not run: …" and names each valid field once.
 - The start page and the README name the current menus of Claude and ChatGPT.
 - When the disk of the server is full, the error says so (HTTP 507, `storage_full`) and the log names the cause. Before, it was "could not complete this request".

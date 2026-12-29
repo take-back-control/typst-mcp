@@ -125,7 +125,7 @@ fn message(tenant: &TenantId, id: &str, expires_at: u64) -> String {
     format!("{DOMAIN}|{tenant}|{id}|{expires_at}")
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
