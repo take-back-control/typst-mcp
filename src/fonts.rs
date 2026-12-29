@@ -66,6 +66,47 @@ impl FontLibrary {
         families
     }
 
+    /// For each script beyond Latin, the families that have its letters.
+    pub fn scripts(&self) -> std::collections::BTreeMap<&'static str, Vec<String>> {
+        const SCRIPTS: [(&str, &str); 13] = [
+            ("Arabic", "ابةي"),
+            ("Bengali", "কখি"),
+            ("Chinese (simplified)", "们这国"),
+            ("Chinese (traditional)", "們這國"),
+            ("Cyrillic", "жщя"),
+            ("Devanagari", "कखि"),
+            ("Greek", "αβω"),
+            ("Hebrew", "אבש"),
+            ("Japanese", "あア語"),
+            ("Korean", "한글"),
+            ("Tamil", "கஙி"),
+            ("Thai", "กขิ"),
+            ("Vietnamese", "ếộữ"),
+        ];
+        SCRIPTS
+            .into_iter()
+            .map(|(script, letters)| {
+                let mut families: Vec<String> = self
+                    .book()
+                    .families()
+                    .filter_map(|(name, mut infos)| {
+                        infos
+                            .any(|index| {
+                                self.book().info(index).is_some_and(|info| {
+                                    letters
+                                        .chars()
+                                        .all(|letter| info.coverage.contains(letter as u32))
+                                })
+                            })
+                            .then(|| name.to_owned())
+                    })
+                    .collect();
+                families.sort();
+                (script, families)
+            })
+            .collect()
+    }
+
     /// Whether a family is present, matched the way Typst matches it.
     pub fn has_family(&self, name: &str) -> bool {
         self.book()
@@ -78,6 +119,15 @@ impl FontLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scripts_name_the_families_that_have_their_letters() {
+        let scripts = FontLibrary::embedded_only().scripts();
+        assert!(scripts["Greek"].contains(&"DejaVu Sans Mono".to_owned()));
+        assert!(scripts["Arabic"].contains(&"DejaVu Sans Mono".to_owned()));
+        assert!(!scripts["Arabic"].contains(&"New Computer Modern".to_owned()));
+        assert_eq!(scripts["Korean"], Vec::<String>::new());
+    }
 
     #[test]
     fn embedded_fonts_are_available() {

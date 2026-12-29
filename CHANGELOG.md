@@ -6,6 +6,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Added
 
+- `typst_fonts` says which families have Arabic, Chinese, Thai and ten other scripts.
 - `--check-config` names each `TYPST_MCP_` variable that it does not know, such as a misspelled one.
 
 ### Changed

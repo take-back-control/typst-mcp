@@ -460,7 +460,8 @@ impl TypstMcp {
     #[tool(
         description = "List the font families installed on this server. A render warns about \
                        an unavailable family and uses another one; this lists the ones that \
-                       work.",
+                       work, and for scripts beyond Latin which families have them. An \
+                       empty list there means that no font can print it.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -484,7 +485,11 @@ impl TypstMcp {
             })
             .map(|f| f.name)
             .collect();
-        json_result(serde_json::json!({ "total": families.len(), "families": families }))
+        json_result(serde_json::json!({
+            "total": families.len(),
+            "families": families,
+            "scripts": fonts.scripts(),
+        }))
     }
 
     #[tool(
