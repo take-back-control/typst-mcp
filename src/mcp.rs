@@ -678,7 +678,7 @@ fn clamp_pages(pages: Option<Vec<usize>>) -> Option<Vec<usize>> {
 fn result_note(pages: usize, shown: &[usize], expires_at: u64) -> String {
     let mut note = format!(
         "`url` needs the caller's token; for a link a person can open, call typst_link with \
-         job_id. The document is kept until {}.",
+         job_id. The document is kept until {} at the latest.",
         utc_minute(expires_at)
     );
     let mut ranges: Vec<(usize, usize)> = Vec::new();
