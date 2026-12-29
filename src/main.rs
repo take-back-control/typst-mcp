@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use typst_mcp::config::Config;
+use typst_mcp::config::{Config, unknown_settings};
 use typst_mcp::mcp::TypstMcp;
 use typst_mcp::server::{Server, init_tracing};
 use typst_mcp::spawn::WORKER_FLAG;
@@ -71,6 +71,10 @@ fn check_config() -> anyhow::Result<()> {
     )?;
     let tools = TypstMcp::router(&config.tool_access)?.list_all();
     println!("Settings are valid.");
+    let names = std::env::vars_os().map(|(name, _)| name.to_string_lossy().into_owned());
+    for name in unknown_settings(names) {
+        println!("Unknown setting, ignored: {name}");
+    }
     println!("Address:    {}", config.mcp_resource_url());
     println!(
         "Sign-in:    {}",

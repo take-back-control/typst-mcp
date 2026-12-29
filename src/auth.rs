@@ -33,6 +33,8 @@ pub enum AuthError {
     Missing,
     /// Present but not a well-formed `Bearer` credential.
     Malformed,
+    /// A `Bearer` credential on `/mcp` that is not an access token, such as an API key.
+    NotAToken,
     /// Well-formed but not recognised.
     Rejected,
     /// This door is not configured on this deployment.
@@ -45,7 +47,7 @@ impl AuthError {
     pub(crate) fn metric_reason(self) -> &'static str {
         match self {
             Self::Missing => "missing",
-            Self::Malformed => "malformed",
+            Self::Malformed | Self::NotAToken => "malformed",
             Self::Rejected => "rejected",
             Self::Unavailable => "unconfigured",
             Self::ProviderUnavailable => "provider_unavailable",
@@ -62,6 +64,9 @@ impl AuthError {
         match self {
             Self::Missing => "this endpoint requires an Authorization: Bearer credential",
             Self::Malformed => "the Authorization header must be `Bearer <credential>`",
+            Self::NotAToken => {
+                "/mcp needs an access token from signing in; API keys work only on /api/v1"
+            }
             Self::Rejected => "the credential was not accepted",
             Self::Unavailable => "this endpoint is not configured on this server",
             Self::ProviderUnavailable => {
@@ -212,7 +217,7 @@ impl OidcAuth {
             // the caller their token was rejected would send them to re-authenticate
             // for no reason.
             Err(TokenError::ProviderUnavailable) => Err(AuthError::ProviderUnavailable),
-            Err(TokenError::Malformed) => Err(AuthError::Malformed),
+            Err(TokenError::Malformed) => Err(AuthError::NotAToken),
             Err(_) => Err(AuthError::Rejected),
         }
     }
@@ -455,6 +460,31 @@ mod tests {
             "{challenge}"
         );
         assert!(challenge.contains("scope=\"render\""), "{challenge}");
+    }
+
+    #[tokio::test]
+    async fn an_api_key_on_the_oidc_door_is_told_where_it_works() {
+        let auth = OidcAuth::new(
+            Some(OidcConfig {
+                issuer: "https://login.microsoftonline.com/abc/v2.0".into(),
+                tenant_id: None,
+                audience: "api://typst-mcp".into(),
+                scope: "render".into(),
+                extra_audiences: vec![],
+            }),
+            "https://typst.example.com/.well-known/x",
+        );
+        let error = auth
+            .check(&headers(Some(&format!("Bearer {ALICE_KEY}"))))
+            .await
+            .unwrap_err();
+        assert_eq!(error, AuthError::NotAToken);
+        assert!(error.message().contains("/api/v1"), "{}", error.message());
+        // A header that is not `Bearer …` is still a problem of the header.
+        assert_eq!(
+            auth.check(&headers(Some(ALICE_KEY))).await.unwrap_err(),
+            AuthError::Malformed
+        );
     }
 
     #[test]

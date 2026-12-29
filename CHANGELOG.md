@@ -4,6 +4,10 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ## [Unreleased]
 
+### Added
+
+- `--check-config` names each `TYPST_MCP_` variable that it does not know, such as a misspelled one.
+
 ### Changed
 
 - An error about a field inside an argument reads "The tool did not run: …" and names each valid field once.
@@ -11,9 +15,12 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 - When the disk of the server is full, the error says so (HTTP 507, `storage_full`) and the log names the cause. Before, it was "could not complete this request".
 - A call that lacks fields inside an object or a list is told all of them at once.
 - A template without a schema warns about data fields that it does not use. Before, a misspelt one was dropped without a word.
+- When a port is already in use, the startup error names the address and the variable that sets it.
 
 ### Fixed
 
+- An API key sent to `/mcp` is told that API keys work only on `/api/v1`. Before, the error blamed the format of the header.
+- The error for `TYPST_MCP_DCR_CLIENT_ID` without `TYPST_MCP_OAUTH_REDIRECT_URIS` says which variable is missing.
 - **Security:** an uploaded font that contains SVG pictures is refused. Typst read the pictures it names from the disk of the server, so a signed-in user could see image files whose path they knew.
 - A warning names an SVG with a picture inside that cannot be read. Before, the picture was missing without a word.
 - `documentation`: long words in tables are hyphenated instead of printed over each other. A long name in backticks still needs a wider column.

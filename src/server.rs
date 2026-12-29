@@ -1,8 +1,10 @@
 //! Wiring the pieces together and serving.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context;
 use tokio::net::TcpListener;
 
 use crate::api::{AppState, router};
@@ -120,8 +122,9 @@ impl Server {
     /// Serve until shutdown.
     pub async fn serve(self) -> anyhow::Result<()> {
         let config = Arc::clone(&self.state.config);
-        let listener = TcpListener::bind(config.bind_addr).await?;
-        let metrics_listener = TcpListener::bind(config.metrics_bind_addr).await?;
+        let listener = bind(config.bind_addr, "TYPST_MCP_BIND_ADDR").await?;
+        let metrics_listener =
+            bind(config.metrics_bind_addr, "TYPST_MCP_METRICS_BIND_ADDR").await?;
 
         tracing::info!(
             addr = %config.bind_addr,
@@ -166,6 +169,12 @@ impl Server {
             }
         });
     }
+}
+
+async fn bind(addr: SocketAddr, variable: &str) -> anyhow::Result<TcpListener> {
+    TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("cannot listen on {addr} ({variable})"))
 }
 
 /// Serves until SIGTERM or SIGINT, then lets running requests finish for up
@@ -290,6 +299,19 @@ mod tests {
         let response = request.await.expect("request task").expect("response");
         assert_eq!(response.status(), 200);
         server.await.expect("server task").expect("serve");
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_is_named_with_its_variable() {
+        let taken = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = taken.local_addr().expect("addr");
+        let error = bind(addr, "TYPST_MCP_METRICS_BIND_ADDR")
+            .await
+            .expect_err("taken");
+        assert_eq!(
+            error.to_string(),
+            format!("cannot listen on {addr} (TYPST_MCP_METRICS_BIND_ADDR)")
+        );
     }
 
     #[tokio::test]

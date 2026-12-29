@@ -23,6 +23,49 @@ use crate::tool_access::ToolAccess;
 /// Prefix for every variable this reads.
 const PREFIX: &str = "TYPST_MCP_";
 
+/// Every variable with [`PREFIX`], so that `--check-config` can name one that is misspelled.
+const KNOWN: &[&str] = &[
+    "PUBLIC_URL",
+    "TENANT_SALT",
+    "SIGNING_SECRET",
+    "OIDC_ISSUER",
+    "OIDC_AUDIENCE",
+    "OIDC_TENANT_ID",
+    "OIDC_SCOPE",
+    "DCR_CLIENT_ID",
+    "OAUTH_REDIRECT_URIS",
+    "API_KEYS",
+    "ALLOWED_ORIGINS",
+    "READ_ONLY",
+    "TOOLS",
+    "DISABLED_TOOLS",
+    "BIND_ADDR",
+    "METRICS_BIND_ADDR",
+    "DATA_DIR",
+    "TEMPLATE_DIR",
+    "PRIVATE_TEMPLATE_DIR",
+    "PRIVATE_TEMPLATE_TENANTS",
+    "FONT_DIRS",
+    "LOG_FORMAT",
+    "COMPILE_TIMEOUT",
+    "MAX_CONCURRENT_COMPILES",
+    "WORKER_MEMORY_BYTES",
+    "WORKER_EXE",
+    "MAX_MCP_SESSIONS",
+    "MAX_BUNDLE_BYTES",
+    "MAX_UPLOAD_BYTES",
+    "MAX_PAGES",
+    "PREVIEW_MAX_PX",
+    "SIGNED_URL_TTL",
+    "OUTPUT_TTL",
+    "ASSET_TTL",
+    "TEMPLATE_TTL",
+    "MAX_TENANT_BYTES",
+    "MAX_STORE_BYTES",
+    "MAX_TENANT_ENTRIES",
+    "MAX_STORE_ENTRIES",
+];
+
 /// Minimum length for a secret, in bytes.
 ///
 /// 32 bytes of entropy. Enforced rather than documented, because a placeholder like
@@ -42,6 +85,11 @@ pub enum ConfigError {
         value: String,
         expected: &'static str,
     },
+    #[error(
+        "{PREFIX}OAUTH_REDIRECT_URIS is required when {PREFIX}DCR_CLIENT_ID is set, \
+         for example https://claude.ai/api/mcp/auth_callback"
+    )]
+    NoRedirectUris,
     #[error("{0}")]
     ToolAccess(String),
     #[error("POD_IP={0:?} is not a valid IP address")]
@@ -192,11 +240,7 @@ impl Config {
                 Vec::new()
             };
         if dcr_client_id.is_some() && oauth_redirect_uris.is_empty() {
-            return Err(ConfigError::Invalid {
-                name: "OAUTH_REDIRECT_URIS",
-                value: String::new(),
-                expected: "at least one redirect URI when DCR_CLIENT_ID is set",
-            });
+            return Err(ConfigError::NoRedirectUris);
         }
         let allowed_origins = get("ALLOWED_ORIGINS")
             .filter(|v| !v.trim().is_empty())
@@ -354,6 +398,28 @@ impl Config {
     /// (`/.well-known/oauth-protected-resource/mcp`).
     pub fn metadata_url(&self) -> String {
         self.url(".well-known/oauth-protected-resource/mcp")
+    }
+}
+
+/// The names that start with [`PREFIX`] but are no setting, sorted.
+pub fn unknown_settings(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut unknown: Vec<String> = names
+        .filter(|name| {
+            name.strip_prefix(PREFIX)
+                .is_some_and(|rest| !KNOWN.contains(&rest))
+        })
+        .collect();
+    without_service_links(PREFIX, &mut unknown);
+    unknown.sort_unstable();
+    unknown
+}
+
+/// Kubernetes sets `…SERVICE_HOST`, `…PORT` and more by itself where a Service
+/// has the name of this server.
+fn without_service_links(prefix: &str, names: &mut Vec<String>) {
+    if names.contains(&format!("{prefix}SERVICE_HOST")) {
+        let added = [format!("{prefix}SERVICE_"), format!("{prefix}PORT")];
+        names.retain(|name| !added.iter().any(|start| name.starts_with(start)));
     }
 }
 
@@ -564,6 +630,19 @@ mod tests {
     }
 
     #[test]
+    fn what_kubernetes_adds_is_not_called_unknown() {
+        let left = |names: &[&str]| {
+            let mut names = names.iter().map(|name| format!("X_{name}")).collect();
+            without_service_links("X_", &mut names);
+            names
+        };
+        let added = ["SERVICE_HOST", "SERVICE_PORT_HTTP", "PORT", "PORT_80_TCP"];
+        assert!(left(&added).is_empty());
+        assert_eq!(left(&["SERVICE_HOST", "READONLY"]), ["X_READONLY"]);
+        assert_eq!(left(&["PORT"]), ["X_PORT"]);
+    }
+
+    #[test]
     fn a_minimal_environment_loads_with_defaults() {
         let config = load(&[]).expect("loads");
         assert_eq!(config.bind_addr.port(), 3000);
@@ -758,6 +837,34 @@ mod tests {
     }
 
     #[test]
+    fn a_client_id_without_redirect_uris_names_both_variables() {
+        let err = load(&[("DCR_CLIENT_ID", "x")]).expect_err("must fail");
+        assert_eq!(
+            err.to_string(),
+            "TYPST_MCP_OAUTH_REDIRECT_URIS is required when TYPST_MCP_DCR_CLIENT_ID is set, \
+             for example https://claude.ai/api/mcp/auth_callback"
+        );
+    }
+
+    #[test]
+    fn a_misspelled_setting_is_named_and_the_example_file_is_known() {
+        let unknown = |names: &[&str]| unknown_settings(names.iter().map(|n| (*n).to_owned()));
+        assert_eq!(
+            unknown(&["TYPST_MCP_MAX_PAGE", "PATH", "TYPST_MCP_MAX_PAGES"]),
+            ["TYPST_MCP_MAX_PAGE"]
+        );
+
+        let example: Vec<&str> = include_str!("../.env.example")
+            .lines()
+            .filter_map(|line| line.trim_start_matches("# ").split_once('='))
+            .map(|(name, _)| name)
+            .filter(|name| name.starts_with(PREFIX))
+            .collect();
+        assert!(example.len() > 30, "{example:?}");
+        assert!(unknown(&example).is_empty(), "{:?}", unknown(&example));
+    }
+
+    #[test]
     fn durations_accept_units() {
         for (value, expected) in [
             ("30", 30),
@@ -921,15 +1028,20 @@ mod tests {
         }
     }
 
-    /// Every setting in the code is in the README table, and the other way round.
+    /// Every setting in the code is in the README table and in [`KNOWN`], and the other
+    /// way round.
     #[test]
     fn the_readme_lists_every_setting() {
         let code = include_str!("config.rs")
             .split("#[cfg(test)]")
             .next()
             .unwrap_or_default();
-        let mut in_code: Vec<&str> = code
+        // Without the list itself, which would make every name look used.
+        let (before, rest) = code.split_once("const KNOWN").expect("the list");
+        let (_, after) = rest.split_once("];").expect("its end");
+        let mut in_code: Vec<&str> = before
             .split('"')
+            .chain(after.split('"'))
             .chain(include_str!("tool_access.rs").split('"'))
             .map(|text| text.strip_prefix(PREFIX).unwrap_or(text))
             .filter(|text| {
@@ -946,5 +1058,8 @@ mod tests {
             .collect();
         in_readme.sort_unstable();
         assert_eq!(in_code, in_readme);
+        let mut known = KNOWN.to_vec();
+        known.sort_unstable();
+        assert_eq!(in_code, known);
     }
 }
