@@ -4,10 +4,11 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use thiserror::Error;
-use typst::utils::Scalar;
+use typst::utils::{PicoStr, Scalar};
 use typst_layout::PagedDocument;
 use typst_library::diag::Warned;
-use typst_library::foundations::{Datetime, Smart};
+use typst_library::foundations::{Datetime, Label, Selector, Smart};
+use typst_library::introspection::{Introspector as _, MetadataElem};
 use typst_library::layout::{Frame, FrameItem};
 use typst_pdf::PdfOptions;
 use typst_render::RenderOptions;
@@ -71,6 +72,8 @@ pub struct CompileOutput {
     pub pages: usize,
     /// Every size in use, in order of appearance, such as `210 × 297 mm`.
     pub page_size: String,
+    /// JSON, see [`values`].
+    pub values: Option<String>,
     pub previews: Vec<Preview>,
     /// Warnings. A successful compile can still have plenty.
     pub diagnostics: Vec<Diagnostic>,
@@ -196,6 +199,17 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
     warnings.splice(0..0, unused_fields(world));
     warnings.splice(0..0, missing_glyphs(&document));
 
+    let values = match values(&document) {
+        Some(json) if json.len() > MAX_VALUES => {
+            warnings.push(Diagnostic::bare(
+                Severity::Warning,
+                format!("the metadata labelled <values> is left out: more than {MAX_VALUES} bytes"),
+            ));
+            None
+        }
+        values => values,
+    };
+
     // Everything past here can still fail, and the warnings gathered above have to
     // survive that: `.extend(warnings)` on the single error path is what guarantees it.
     export(&document, world, opts)
@@ -204,9 +218,24 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
             pdf,
             pages,
             page_size: page_size(&document),
+            values,
             previews,
             diagnostics: warnings,
         })
+}
+
+/// The longest answer of [`values`], in bytes.
+const MAX_VALUES: usize = 4000;
+
+/// What a document tells its caller: the first `#metadata(..) <values>`, as JSON.
+fn values(document: &PagedDocument) -> Option<String> {
+    let label = Label::new(PicoStr::intern("values"))?;
+    document
+        .introspector()
+        .query(&Selector::Label(label))
+        .iter()
+        .find_map(|found| found.to_packed::<MetadataElem>())
+        .and_then(|found| serde_json::to_string(&found.value).ok())
 }
 
 /// Names the SVG files with a picture inside that cannot be read. The SVG
@@ -509,6 +538,20 @@ mod tests {
         // The list is bounded.
         let found = render("#for i in range(100) { str.from-unicode(0x4e00 + i) }");
         assert!(found[0].message.ends_with(" and 60 more"), "{found:?}");
+    }
+
+    #[test]
+    fn a_document_can_tell_its_caller_values() {
+        let render = |source: &str| {
+            compile(&bundle(source), fonts(), &CompileOptions::default()).expect("compiles")
+        };
+        let told =
+            render("#context [#metadata((width: measure[Hi].width > 1pt, sum: 2 + 3)) <values>]");
+        assert_eq!(told.values.as_deref(), Some(r#"{"width":true,"sum":5}"#));
+        assert_eq!(render("Hi <values>").values, None);
+        let long = render("#metadata(\"x\" * 5000) <values>");
+        assert_eq!(long.values, None);
+        assert!(long.diagnostics[0].message.contains("left out"));
     }
 
     #[test]

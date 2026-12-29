@@ -89,7 +89,8 @@ pub struct RenderArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CompileArgs {
     /// A complete Typst document, shorthand for one `main.typ` file. For the
-    /// plain characters write `\$`, `\#` and `\@`.
+    /// plain characters write `\$`, `\#` and `\@`. The answer returns what the document puts in
+    /// `#metadata(..) <values>`, such as a sum or a `measure`d width, as `values`.
     #[serde(default)]
     pub source: Option<String>,
     /// A multi-file text bundle. SVG images work; binary files do not. Put a PNG or
@@ -460,7 +461,7 @@ impl TypstMcp {
     #[tool(
         description = "List the font families installed on this server. A render warns about \
                        an unavailable family and uses another one; this lists the ones that \
-                       work, and for scripts beyond Latin which families have them. An \
+                       work, with their weights, and for scripts beyond Latin which families have them. An \
                        empty list there means that no font can print it.",
         annotations(
             read_only_hint = true,
@@ -475,7 +476,7 @@ impl TypstMcp {
     ) -> Result<CallToolResult, McpError> {
         let fonts = crate::fonts::FontLibrary::new(&self.config.font_dirs);
         let needle = args.query.map(|q| q.to_lowercase());
-        let families: Vec<String> = fonts
+        let families: std::collections::BTreeMap<String, String> = fonts
             .families()
             .into_iter()
             .filter(|f| {
@@ -483,7 +484,7 @@ impl TypstMcp {
                     .as_ref()
                     .is_none_or(|n| f.name.to_lowercase().contains(n))
             })
-            .map(|f| f.name)
+            .map(|f| (f.name, f.styles))
             .collect();
         json_result(serde_json::json!({
             "total": families.len(),
@@ -565,7 +566,7 @@ impl TypstMcp {
                 }
                 .emit();
                 let shown: Vec<usize> = result.previews.iter().map(|p| p.page).collect();
-                let mut blocks = vec![ContentBlock::json(serde_json::json!({
+                let mut answer = serde_json::json!({
                     "job_id": result.job_id,
                     "url": result.url,
                     "pages": result.pages,
@@ -575,7 +576,11 @@ impl TypstMcp {
                     "bytes": result.bytes,
                     "expires_at": result.expires_at,
                     "diagnostics": result.diagnostics,
-                }))?];
+                });
+                if let Some(values) = result.values {
+                    answer["values"] = values;
+                }
+                let mut blocks = vec![ContentBlock::json(answer)?];
                 // The point of the whole tool: the model sees the page it produced.
                 for preview in &result.previews {
                     blocks.push(ContentBlock::image(

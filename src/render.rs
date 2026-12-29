@@ -85,6 +85,9 @@ pub struct RenderResult {
     pub url: String,
     pub pages: usize,
     pub page_size: String,
+    /// What the document tells its caller, such as the total of an invoice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<serde_json::Value>,
     pub bytes: usize,
     pub expires_at: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -107,6 +110,7 @@ pub struct RenderedPreview {
 pub struct CompiledDocument {
     pub pages: usize,
     pub page_size: String,
+    pub values: Option<serde_json::Value>,
     pub diagnostics: Vec<Diagnostic>,
     pub pdf: Vec<u8>,
     pub previews: Vec<RenderedPreview>,
@@ -273,6 +277,7 @@ impl RenderService {
             JobResult::Ok {
                 pages,
                 page_size,
+                values,
                 previews,
                 mut diagnostics,
             } => {
@@ -294,6 +299,7 @@ impl RenderService {
                 Ok(CompiledDocument {
                     pages,
                     page_size,
+                    values: values.and_then(|json| serde_json::from_str(&json).ok()),
                     diagnostics,
                     pdf: outputs.pdf,
                     previews,
@@ -478,14 +484,7 @@ impl RenderService {
         request: &RenderRequest,
     ) -> Result<RenderResult, RenderError> {
         let compiled = self.compile(tenant, request).await?;
-        self.store_result(
-            tenant,
-            compiled.pdf,
-            compiled.pages,
-            compiled.page_size,
-            compiled.previews,
-            compiled.diagnostics,
-        )
+        self.store_result(tenant, compiled)
     }
 
     /// Build the bundle, from a template or from caller-supplied files.
@@ -623,11 +622,14 @@ impl RenderService {
     fn store_result(
         &self,
         tenant: &TenantId,
-        pdf: Vec<u8>,
-        pages: usize,
-        page_size: String,
-        previews: Vec<RenderedPreview>,
-        diagnostics: Vec<Diagnostic>,
+        CompiledDocument {
+            pages,
+            page_size,
+            values,
+            diagnostics,
+            pdf,
+            previews,
+        }: CompiledDocument,
     ) -> Result<RenderResult, RenderError> {
         let entry = self.store.put(
             tenant,
@@ -644,6 +646,7 @@ impl RenderService {
             job_id: entry.id,
             pages,
             page_size,
+            values,
             bytes: pdf.len(),
             expires_at: entry.expires_at,
             diagnostics,

@@ -6,6 +6,8 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Added
 
+- An invoice comes with its subtotal, tax and total as `values`. Any document can do so with `#metadata(..) <values>`.
+- `typst_fonts` says which weights each font has.
 - `typst_fonts` says which families have Arabic, Chinese, Thai and ten other scripts.
 - `--check-config` names each `TYPST_MCP_` variable that it does not know, such as a misspelled one.
 

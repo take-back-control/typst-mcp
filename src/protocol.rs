@@ -99,6 +99,9 @@ pub enum JobResult {
     Ok {
         pages: usize,
         page_size: String,
+        /// JSON, see `compile::values`.
+        #[serde(default)]
+        values: Option<String>,
         previews: Vec<JobPreview>,
         diagnostics: Vec<Diagnostic>,
     },
@@ -207,6 +210,7 @@ mod tests {
         let result = JobResult::Ok {
             pages: 1,
             page_size: "210 × 297 mm".to_owned(),
+            values: None,
             previews: vec![JobPreview {
                 page: 1,
                 width: 800,

@@ -210,6 +210,12 @@
 
   // ---- Summary: subtotal, tax grouped by rate, total ----
   let (subtotal, taxes, total) = (totals.subtotal, totals.taxes, totals.total)
+  // Read back by whoever rendered it, as printed.
+  [#metadata((
+    subtotal: money(subtotal),
+    tax: taxes.map(tax => (rate: percent(tax.rate), amount: money(tax.amount))),
+    total: currency + " " + money(total),
+  )) <values>]
   v(4mm)
   align(right, block(width: 78mm, breakable: false, {
     grid(

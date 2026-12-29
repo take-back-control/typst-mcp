@@ -4,7 +4,7 @@ use std::path::Path;
 
 use typst::utils::LazyHash;
 use typst_kit::fonts::{self, FontStore};
-use typst_library::text::{Font, FontBook};
+use typst_library::text::{Font, FontBook, FontInfo, FontStyle, Tag};
 
 /// A font family as reported to callers.
 ///
@@ -14,6 +14,8 @@ use typst_library::text::{Font, FontBook};
 pub struct FontFamily {
     pub name: String,
     pub variants: usize,
+    /// The weights, as in `400, 700, italic` or, for a variable font, `100-900`.
+    pub styles: String,
 }
 
 /// The fonts available to a compile: Typst's embedded defaults plus any scanned dirs.
@@ -57,9 +59,13 @@ impl FontLibrary {
         let mut families: Vec<FontFamily> = self
             .book()
             .families()
-            .map(|(name, infos)| FontFamily {
-                name: name.to_owned(),
-                variants: infos.count(),
+            .map(|(name, infos)| {
+                let infos: Vec<_> = infos.filter_map(|index| self.book().info(index)).collect();
+                FontFamily {
+                    name: name.to_owned(),
+                    variants: infos.len(),
+                    styles: styles(&infos),
+                }
             })
             .collect();
         families.sort_by(|a, b| a.name.cmp(&b.name));
@@ -116,9 +122,39 @@ impl FontLibrary {
     }
 }
 
+fn styles(infos: &[&FontInfo]) -> String {
+    let slanted = |info: &&&FontInfo| info.variant.style != FontStyle::Normal;
+    let mut weights: Vec<String> = infos
+        .iter()
+        .map(|info| {
+            let axis = info
+                .axes
+                .iter()
+                .find(|axis| axis.tag == Tag::from_bytes(b"wght"));
+            axis.map_or_else(
+                || info.variant.weight.to_number().to_string(),
+                |axis| format!("{}-{}", axis.min, axis.max),
+            )
+        })
+        .collect();
+    weights.sort();
+    weights.dedup();
+    if infos.iter().any(|info| slanted(&info)) {
+        weights.push("italic".to_owned());
+    }
+    weights.join(", ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_family_says_its_weights() {
+        let fonts = FontLibrary::embedded_only().families();
+        let styles = |name: &str| &fonts.iter().find(|f| f.name == name).expect(name).styles;
+        assert_eq!(styles("DejaVu Sans Mono"), "400, 700, italic");
+    }
 
     #[test]
     fn scripts_name_the_families_that_have_their_letters() {
