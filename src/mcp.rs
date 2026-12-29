@@ -40,8 +40,8 @@ use crate::world::utc_minute;
 
 /// The protocol revision this server speaks.
 ///
-/// Set explicitly rather than taking `ProtocolVersion::LATEST`. In rmcp 3.9 the two
-/// are the same revision, but pinning it here means the negotiated version is a
+/// Set explicitly rather than taking `ProtocolVersion::LATEST`. The two may be
+/// the same revision, but pinning it here means the negotiated version is a
 /// decision rather than a side effect of a dependency bump.
 const PROTOCOL: ProtocolVersion = ProtocolVersion::V_2026_07_28;
 

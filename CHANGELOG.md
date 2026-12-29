@@ -2,69 +2,60 @@
 
 All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-30
 
-### Added
+### Breaking
 
-- An invoice comes with its subtotal, tax and total as `values`. Any document can do so with `#metadata(..) <values>`.
-- `typst_fonts` says which weights each font has.
-- `typst_fonts` says which families have Arabic, Chinese, Thai and ten other scripts.
-- `--check-config` names each `TYPST_MCP_` variable that it does not know, such as a misspelled one.
+- An argument that an MCP tool does not have stops the call, and the answer lists the valid names. Before, it was dropped and the call reported success.
+- `typst_fonts` returns `families` as an object with the weights of each font. Before, it was a list of names.
+- An uploaded font that contains SVG pictures is refused, see Security.
 
-### Changed
+### Security
 
-- `typst_link` says how many minutes the link lasts.
-- `typst_link` says until when the document is kept.
-- `letter`: a table in the body has thin rules and a bold first row instead of a black grid.
-- A render says the page size.
-- `typst_link` gives the end of a link as a readable time, and says when the link is shorter than asked. A render says until when the document is kept.
-- An error about a field inside an argument reads "The tool did not run: …" and names each valid field once.
-- The start page and the README name the current menus of Claude and ChatGPT.
-- When the disk of the server is full, the error says so (HTTP 507, `storage_full`) and the log names the cause. Before, it was "could not complete this request".
-- A call that lacks fields inside an object or a list is told all of them at once.
-- A template without a schema warns about data fields that it does not use. Before, a misspelt one was dropped without a word.
-- When a port is already in use, the startup error names the address and the variable that sets it.
-
-### Fixed
-
-- The warning about empty boxes no longer says that no font has the characters when only the named fonts were used.
-- An API key sent to `/mcp` is told that API keys work only on `/api/v1`. Before, the error blamed the format of the header.
-- The error for `TYPST_MCP_DCR_CLIENT_ID` without `TYPST_MCP_OAUTH_REDIRECT_URIS` says which variable is missing.
-- **Security:** an uploaded font that contains SVG pictures is refused. Typst read the pictures it names from the disk of the server, so a signed-in user could see image files whose path they knew.
-- A warning names an SVG with a picture inside that cannot be read. Before, the picture was missing without a word.
-- `documentation`: long words in tables are hyphenated instead of printed over each other. A long name in backticks still needs a wider column.
-- `invoice`: amounts in currencies such as JPY have no decimals, and those in KWD or TND have three.
-- A message of a failed document has at most 2,000 characters. Before, a value printed by `panic` came back whole.
-- A schema error gives the reason and leaves out a long value.
-- An uploaded template that is called by its name gets its id in the error, and a bundle without `main.typ` is told to use `main`.
-
-## [0.7.0] - 2026-12-28
+- A font with SVG pictures in an uploaded template, a bundle or an asset could show image files from the disk of the server to a caller with access. Such a font is now refused.
 
 ### Added
 
 - Chinese and Thai text prints. Inside an SVG image, Chinese prints very thin. Noto Sans SC and Noto Sans Thai are part of the fonts, which makes the image 18 MB larger.
 - `language: "de"` gives a letter, an invoice or a documentation German dates and labels, and an invoice German numbers.
+- An invoice comes with its subtotal, tax and total as `values`. Any document can do so with `#metadata(..) <values>`.
 - `typst_render` takes `files`, so that an SVG can be shown in a template. The description says how to include a PNG or JPEG.
-- A result lists the pages it shows as `preview_pages`, and its `note` names the pages not shown and how to get a link for a person.
+- A render gives the page size as `page_size`. Over MCP it also lists the pages it shows as `preview_pages`, and its `note` names the pages not shown, how to get a link for a person and until when the document is kept.
+- `typst_link` says when the link ends, how many minutes are left, until when the document is kept and whether the link is shorter than asked.
+- `typst_fonts` says which weights each font has, and which families have Arabic, Chinese, Thai and nine other scripts.
+- `--check-config` names each `TYPST_MCP_` variable that it does not know, such as a misspelled one.
+- Characters that the fonts in use lack are listed in a warning. They were printed as empty boxes without a word. Text inside an SVG image is not checked.
+- A warning names an SVG with a picture inside that cannot be read. Before, the picture was missing without a word.
+- A template without a schema warns about data fields that it does not use. Before, a misspelt one was dropped without a word.
+- A template uploaded without a fixture gets a warning that it was not test-rendered.
+- Markdown headings and bold, a plain `$` and an email address in the source get a hint that says what to write.
 
 ### Changed
 
+- `letter`: a table in the body has thin rules and a bold first row instead of a black grid.
 - Wrong types, bad dates, unknown and missing top-level data fields are reported together, with the allowed names for an unknown field. Other schema errors follow once these are fixed.
-- An argument the tool does not have stops the call, and the answer lists the valid names. Before, it was dropped and the call reported success.
-- An argument of the wrong type is named in the error.
-- Markdown headings and bold, a plain `$` and an email address in the source get a hint that says what to write.
-- A template uploaded without `fixture.json` gets a warning that it was not test-rendered.
+- A call that lacks fields inside an object or a list is told all of them at once.
+- An argument of the wrong type is named in the error, and an error about a field inside an argument starts with "The tool did not run: …".
 - `typst_compile` without content asks only for `source` or `files`.
+- When the disk of the server is full, the error says so (HTTP 507, `storage_full`) and the log names the cause. Before, it was "could not complete this request" (HTTP 500).
+- When a port is already in use, the startup error names the address and the variable that sets it.
+- The error for `TYPST_MCP_DCR_CLIENT_ID` without `TYPST_MCP_OAUTH_REDIRECT_URIS` says which variable is missing and gives an example.
 - The descriptions say that a default date is the UTC date, that at most 4 pages are shown and that a render warns about a missing font.
+- The start page and the README name the current menus of Claude and ChatGPT.
 
 ### Fixed
 
-- Characters that no installed font has are listed in a warning. They were printed as empty boxes without a word. Text inside an SVG image is not checked.
+- `invoice`: amounts in currencies such as JPY have no decimals, and those in KWD or TND have three. All had two before.
 - An invoice prints a unit price with up to 6 decimals. 0.085 was printed as 0.09.
+- `documentation`: long words in tables are hyphenated instead of printed over each other. A long name in backticks still needs a wider column.
 - A date that does not exist, such as 30 February, is reported with its field.
+- An API key sent to `/mcp` is told that API keys work only on `/api/v1`. Before, the error blamed the format of the header.
+- An uploaded template that is called by its name gets its id in the error, and a bundle without `main.typ` is told to use `main`.
 - An image uploaded over REST without an image `Content-Type` is stored as an image.
 - An SVG nested thousands of levels deep gets a compile error instead of an internal error (roxmltree 0.21.3).
-- An error no longer repeats an oversized argument in full.
+- A compile message has at most 2,000 characters. Before, a value printed by `panic` came back whole.
+- A schema error gives the reason and leaves out a long value, and no MCP error repeats an oversized argument in full.
+- The quick start works on ARM machines, where Docker has to emulate the `linux/amd64` image.
 
 ## [0.6.0] - 2026-12-27
 

@@ -932,6 +932,19 @@ async fn a_broken_document_returns_diagnostics_rather_than_a_protocol_error() {
     assert!(text.contains("diagnostics"), "{text}");
     assert!(text.contains("main.typ"), "{text}");
     assert!(text.contains("line"), "{text}");
+
+    // Many errors stay one JSON object, which the preview reads.
+    let source = (0..40).fold(String::new(), |all, n| all + &format!("## Heading {n}\n\n"));
+    let arguments = serde_json::json!({"name": "typst_compile", "arguments": {"source": source}});
+    let result = server.call(&token, "tools/call", arguments).await;
+    let text = text_of(&result);
+    assert!(text.len() > 4_000, "{text}");
+    let read: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    assert!(
+        read["diagnostics"]
+            .as_array()
+            .is_some_and(|all| all.len() >= 40)
+    );
 }
 
 #[tokio::test]
