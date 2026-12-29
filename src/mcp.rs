@@ -489,7 +489,8 @@ impl TypstMcp {
 
     #[tool(
         description = "Mint a fresh link to a rendered document that opens in a browser \
-                       without a credential. Use this to hand a document to a person.",
+                       without a credential. Use this to hand a document to a person. A link \
+                       that has ended can be replaced by a new one while the document is kept.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -506,11 +507,13 @@ impl TypstMcp {
             .render
             .link(&self.tenant(&ctx)?, &args.job_id, args.ttl_seconds)
         {
-            Ok((url, expires_at)) => {
+            Ok((url, expires_at, kept_until)) => {
                 let mut answer = serde_json::json!({
                     "url": url,
                     "expires_at": expires_at,
                     "expires": utc_minute(expires_at),
+                    // Until then a new link can be made.
+                    "document_kept_until": utc_minute(kept_until),
                 });
                 let asked = args
                     .ttl_seconds

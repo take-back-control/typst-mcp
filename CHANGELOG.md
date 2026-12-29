@@ -10,6 +10,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Changed
 
+- `typst_link` says until when the document is kept.
 - `letter`: a table in the body has thin rules and a bold first row instead of a black grid.
 - A render says the page size.
 - `typst_link` gives the end of a link as a readable time, and says when the link is shorter than asked. A render says until when the document is kept.
@@ -22,6 +23,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Fixed
 
+- The warning about empty boxes no longer says that no font has the characters when only the named fonts were used.
 - An API key sent to `/mcp` is told that API keys work only on `/api/v1`. Before, the error blamed the format of the header.
 - The error for `TYPST_MCP_DCR_CLIENT_ID` without `TYPST_MCP_OAUTH_REDIRECT_URIS` says which variable is missing.
 - **Security:** an uploaded font that contains SVG pictures is refused. Typst read the pictures it names from the disk of the server, so a signed-in user could see image files whose path they knew.

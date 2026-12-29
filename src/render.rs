@@ -651,13 +651,14 @@ impl RenderService {
         })
     }
 
-    /// Mint a signed, browser-openable link for a stored document.
+    /// Mint a signed, browser-openable link for a stored document. Returns the link, its end and
+    /// the end of the document.
     pub fn link(
         &self,
         tenant: &TenantId,
         job_id: &str,
         ttl_seconds: Option<u64>,
-    ) -> Result<(String, u64), RenderError> {
+    ) -> Result<(String, u64, u64), RenderError> {
         if ttl_seconds == Some(0) {
             return Err(RenderError::ZeroLinkTtl);
         }
@@ -673,7 +674,7 @@ impl RenderService {
             "files/{tenant}/{}/{DOCUMENT_NAME}?exp={expires_at}&sig={signature}",
             entry.id
         ));
-        Ok((url, expires_at))
+        Ok((url, expires_at, entry.expires_at))
     }
 }
 

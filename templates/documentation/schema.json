@@ -14,7 +14,7 @@
     "authors": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "maxItems": 10 },
     "date": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "YYYY-MM-DD. Defaults to today in UTC; send the user's local date." },
     "organisation": { "type": "string", "maxLength": 120, "description": "Shown on the title page and in the footer." },
-    "contents": { "type": "boolean", "default": true },
+    "contents": { "type": "boolean", "default": true, "description": "A table of contents on its own page. False for a short document." },
     "language": { "enum": ["en", "de"], "default": "en", "description": "Language of the date and the fixed labels." }
   }
 }

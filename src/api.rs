@@ -765,7 +765,7 @@ async fn create_link(
         .render
         .link(&tenant, &request.job_id, request.ttl_seconds)
     {
-        Ok((url, expires_at)) => {
+        Ok((url, expires_at, _)) => {
             Json(serde_json::json!({ "url": url, "expires_at": expires_at })).into_response()
         }
         Err(err) => ApiError::from(err).into_response(),

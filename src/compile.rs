@@ -282,7 +282,9 @@ fn missing_glyphs(document: &PagedDocument) -> Option<Diagnostic> {
     };
     Some(Diagnostic::bare(
         Severity::Warning,
-        format!("no font has these characters, so they print as empty boxes: {listed}{more}"),
+        format!(
+            "the fonts in use lack these characters, so they print as empty boxes: {listed}{more}"
+        ),
     ))
 }
 
