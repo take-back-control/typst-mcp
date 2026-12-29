@@ -98,6 +98,7 @@ pub struct JobPreview {
 pub enum JobResult {
     Ok {
         pages: usize,
+        page_size: String,
         previews: Vec<JobPreview>,
         diagnostics: Vec<Diagnostic>,
     },
@@ -205,6 +206,7 @@ mod tests {
     fn result_frames_contain_metadata_not_rendered_bytes() {
         let result = JobResult::Ok {
             pages: 1,
+            page_size: "210 × 297 mm".to_owned(),
             previews: vec![JobPreview {
                 page: 1,
                 width: 800,

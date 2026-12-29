@@ -133,6 +133,7 @@ fn execute(job: &Job) -> JobResult {
             }
             JobResult::Ok {
                 pages: out.pages,
+                page_size: out.page_size,
                 previews,
                 diagnostics: diagnostics::cap(out.diagnostics),
             }

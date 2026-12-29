@@ -1107,6 +1107,7 @@ async fn a_result_says_which_pages_it_shows_and_who_can_open_the_url() {
     assert_eq!(images_in(&result).len(), 1);
     assert_eq!(answer["preview_pages"], serde_json::json!([2]));
     let note = answer["note"].as_str().expect("note");
+    assert_eq!(answer["page_size"], "210 × 297 mm");
     assert!(note.contains("not shown: 1, 3;"), "{note}");
     assert!(note.contains("typst_link"), "{note}");
 }

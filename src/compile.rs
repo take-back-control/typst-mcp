@@ -69,6 +69,8 @@ pub struct Preview {
 pub struct CompileOutput {
     pub pdf: Vec<u8>,
     pub pages: usize,
+    /// Every size in use, in order of appearance, such as `210 × 297 mm`.
+    pub page_size: String,
     pub previews: Vec<Preview>,
     /// Warnings. A successful compile can still have plenty.
     pub diagnostics: Vec<Diagnostic>,
@@ -201,6 +203,7 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
         .map(|(pdf, pages, previews)| CompileOutput {
             pdf,
             pages,
+            page_size: page_size(&document),
             previews,
             diagnostics: warnings,
         })
@@ -281,6 +284,23 @@ fn missing_glyphs(document: &PagedDocument) -> Option<Diagnostic> {
         Severity::Warning,
         format!("no font has these characters, so they print as empty boxes: {listed}{more}"),
     ))
+}
+
+/// The page sizes in whole millimetres, at most three of them.
+fn page_size(document: &PagedDocument) -> String {
+    let mut sizes: Vec<String> = Vec::new();
+    for page in document.pages() {
+        let size = page.frame.size();
+        let size = format!("{:.0} × {:.0} mm", size.x.to_mm(), size.y.to_mm());
+        if !sizes.contains(&size) {
+            if sizes.len() == 3 {
+                sizes.push("…".to_owned());
+                break;
+            }
+            sizes.push(size);
+        }
+    }
+    sizes.join(", ")
 }
 
 /// Everything after a successful layout: cap, PDF, previews.

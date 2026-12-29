@@ -124,6 +124,15 @@
     block(below: 6mm, text(weight: 600, size: 11pt, subject))
   }
 
+  // Tables in the body: thin rules, the first row in bold.
+  set table(
+    stroke: (x, y) => (bottom: if y == 0 { 0.8pt + letter-ink } else { 0.4pt + letter-rule }),
+    inset: (x: 6pt, y: 6pt),
+  )
+  show table: set text(size: 9.5pt)
+  show table: set par(leading: 0.6em)
+  show table.cell.where(y: 0): set text(weight: 600)
+
   body
 
   v(7mm)

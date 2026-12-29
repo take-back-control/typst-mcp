@@ -560,6 +560,7 @@ impl TypstMcp {
                     "job_id": result.job_id,
                     "url": result.url,
                     "pages": result.pages,
+                    "page_size": result.page_size,
                     "preview_pages": shown,
                     "note": result_note(result.pages, &shown, result.expires_at),
                     "bytes": result.bytes,

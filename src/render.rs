@@ -84,6 +84,7 @@ pub struct RenderResult {
     pub job_id: String,
     pub url: String,
     pub pages: usize,
+    pub page_size: String,
     pub bytes: usize,
     pub expires_at: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -105,6 +106,7 @@ pub struct RenderedPreview {
 #[derive(Debug, Clone)]
 pub struct CompiledDocument {
     pub pages: usize,
+    pub page_size: String,
     pub diagnostics: Vec<Diagnostic>,
     pub pdf: Vec<u8>,
     pub previews: Vec<RenderedPreview>,
@@ -270,6 +272,7 @@ impl RenderService {
             }
             JobResult::Ok {
                 pages,
+                page_size,
                 previews,
                 mut diagnostics,
             } => {
@@ -290,6 +293,7 @@ impl RenderService {
 
                 Ok(CompiledDocument {
                     pages,
+                    page_size,
                     diagnostics,
                     pdf: outputs.pdf,
                     previews,
@@ -478,6 +482,7 @@ impl RenderService {
             tenant,
             compiled.pdf,
             compiled.pages,
+            compiled.page_size,
             compiled.previews,
             compiled.diagnostics,
         )
@@ -620,6 +625,7 @@ impl RenderService {
         tenant: &TenantId,
         pdf: Vec<u8>,
         pages: usize,
+        page_size: String,
         previews: Vec<RenderedPreview>,
         diagnostics: Vec<Diagnostic>,
     ) -> Result<RenderResult, RenderError> {
@@ -637,6 +643,7 @@ impl RenderService {
                 .url(&format!("files/{tenant}/{}/{DOCUMENT_NAME}", entry.id)),
             job_id: entry.id,
             pages,
+            page_size,
             bytes: pdf.len(),
             expires_at: entry.expires_at,
             diagnostics,
