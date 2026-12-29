@@ -91,6 +91,7 @@ pub struct CompileArgs {
     /// A complete Typst document, shorthand for one `main.typ` file. For the
     /// plain characters write `\$`, `\#` and `\@`. The answer returns what the document puts in
     /// `#metadata(..) <values>`, such as a sum or a `measure`d width, as `values`.
+    /// `measure` counts the small space beside the letters too.
     #[serde(default)]
     pub source: Option<String>,
     /// A multi-file text bundle. SVG images work; binary files do not. Put a PNG or
