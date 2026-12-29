@@ -42,7 +42,7 @@ fn job(source: &str) -> PreparedJob {
     )
     .expect("test bundle");
     PreparedJob::stage(
-        &std::env::temp_dir().join("typst-mcp-tests"),
+        &std::env::temp_dir(),
         &bundle,
         vec![],
         JobLimits {
