@@ -153,7 +153,7 @@ pub struct LinkArgs {
     /// A `job_id` from a previous render.
     pub job_id: String,
     /// How long the link should stay valid, at least 1. Without it, as long as the server
-    /// allows; the answer says until when. Never longer than the document is kept.
+    /// allows, 15 minutes unless it is set up otherwise. Never longer than the document is kept.
     #[serde(default)]
     pub ttl_seconds: Option<u64>,
 }
@@ -517,6 +517,7 @@ impl TypstMcp {
                     "url": url,
                     "expires_at": expires_at,
                     "expires": utc_minute(expires_at),
+                    "minutes_left": expires_at.saturating_sub(crate::signing::now()).div_ceil(60),
                     // Until then a new link can be made.
                     "document_kept_until": utc_minute(kept_until),
                 });

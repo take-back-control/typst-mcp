@@ -11,6 +11,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Changed
 
+- `typst_link` says how many minutes the link lasts.
 - `typst_link` says until when the document is kept.
 - `letter`: a table in the body has thin rules and a bold first row instead of a black grid.
 - A render says the page size.
