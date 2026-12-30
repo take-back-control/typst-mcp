@@ -732,7 +732,7 @@ async fn list_fonts(
 ) -> Json<serde_json::Value> {
     // Built per request rather than held: the font index is only consulted here and by
     // workers, and keeping one alive in the server would be a copy nobody reads.
-    let fonts = crate::fonts::FontLibrary::new(&state.config.font_dirs);
+    let fonts = state.render.fonts();
     let needle = query.query.map(|q| q.to_lowercase());
     let families: Vec<_> = fonts
         .families()

@@ -53,9 +53,17 @@ impl FontList {
         Self(dirs.iter().map(list).collect())
     }
 
-    /// The fonts in `dir`, from the list or else from the disk.
+    /// The list that the server wrote to `path`.
+    pub fn read(path: &Path) -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    }
+
+    /// The fonts in `dir`, from the list or else from the disk, also when one is gone since.
     fn take(&mut self, dir: &Path) -> Vec<(FontPath, FontInfo)> {
-        let Some(at) = self.0.iter().position(|(listed, _)| listed == dir) else {
+        let known = |(listed, fonts): &(PathBuf, Vec<ListedFont>)| {
+            listed == dir && fonts.iter().all(|font| font.path.is_file())
+        };
+        let Some(at) = self.0.iter().position(known) else {
             return fonts::scan(dir).collect();
         };
         let font = |font: ListedFont| {
@@ -84,7 +92,12 @@ impl FontLibrary {
     /// Directories are scanned in order, and a missing directory is not an error —
     /// the same binary runs in a container with baked fonts and on a laptop without.
     pub fn new<P: AsRef<Path>>(dirs: &[P]) -> Self {
-        Self::for_text(dirs, FontList::default(), &[""])
+        Self::listed(dirs, FontList::default())
+    }
+
+    /// The same, with what `list` knows already.
+    pub fn listed<P: AsRef<Path>>(dirs: &[P], list: FontList) -> Self {
+        Self::for_text(dirs, list, &[""])
     }
 
     /// The same fonts, in the order that suits the first of `texts` that shows its language:
@@ -189,15 +202,14 @@ impl FontLibrary {
 
 /// The family for the East Asian letters of the first of `texts` that has any. Kana means
 /// Japanese and Hangul Korean, unless the text also has a letter that font lacks, as
-/// beside Chinese. Without either, the language that the last text, which is all of it,
-/// sets for Typst decides between Japanese, Korean and Chinese.
+/// beside Chinese. Without either, the language that the caller names or else the document
+/// sets decides between Japanese, Korean and Chinese.
 fn east_asian_family<T, S: AsRef<str>>(found: &[(T, FontInfo)], texts: &[S]) -> &'static str {
-    let set_to = |language: &str| {
-        texts.last().is_some_and(|all| {
-            [": ", ":"]
-                .iter()
-                .any(|gap| all.as_ref().contains(&format!("lang{gap}\"{language}\"")))
-        })
+    let own = texts.first().and_then(|text| named_language(text.as_ref()));
+    let language = own.or_else(|| texts.last().and_then(|all| set_language(all.as_ref())));
+    let set_to = |code: &str| {
+        let main = language.and_then(|language| language.split(['-', '_']).next());
+        main.is_some_and(|main| main.eq_ignore_ascii_case(code))
     };
     for text in texts {
         // Each letter once: a data file can have millions.
@@ -225,6 +237,34 @@ fn east_asian_family<T, S: AsRef<str>>(found: &[(T, FontInfo)], texts: &[S]) -> 
         return if complete { family } else { CHINESE_FAMILY };
     }
     CHINESE_FAMILY
+}
+
+/// The text in quotes that `text` begins with, after a colon.
+fn quoted(text: &str) -> Option<&str> {
+    let text = text.trim_start().strip_prefix(':')?.trim_start();
+    text.strip_prefix('"')?.split('"').next()
+}
+
+/// The language in the data of the caller, as in `"language": "ja"`.
+fn named_language(data: &str) -> Option<&str> {
+    ["\"language\"", "\"lang\""]
+        .iter()
+        .flat_map(|key| data.split(key).skip(1))
+        .find_map(quoted)
+}
+
+/// The language that `#set text(lang: "ja")` sets, if the document sets only one.
+fn set_language(source: &str) -> Option<&str> {
+    let mut languages = source.split("set text(").skip(1).filter_map(|rule| {
+        let mut open = 1;
+        let end = rule.find(|c| {
+            open += i32::from(c == '(') - i32::from(c == ')');
+            open == 0
+        });
+        rule[..end?].split("lang").skip(1).find_map(quoted)
+    });
+    let first = languages.next()?;
+    languages.all(|other| other == first).then_some(first)
 }
 
 fn styles(infos: &[&FontInfo]) -> String {
@@ -302,6 +342,48 @@ mod tests {
         assert_eq!(names, sorted);
         let unique: std::collections::BTreeSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len());
+    }
+
+    #[test]
+    fn the_language_is_the_one_that_is_set() {
+        let set = |source| set_language(source);
+        assert_eq!(
+            set("#set text(font: (\"A\", \"B\"), lang: \"ja\")"),
+            Some("ja")
+        );
+        assert_eq!(
+            set("set text(lang:\"ko\", 10pt)\nset text(9pt)"),
+            Some("ko")
+        );
+        assert_eq!(set("#text(lang: \"ja\")[x]\n#set text(9pt)"), None);
+        assert_eq!(
+            set("#set text(lang: \"zh\")\n#set text(lang: \"ja\")"),
+            None
+        );
+        assert_eq!(set("#set text(lang: language)"), None);
+        assert_eq!(set("#set text(lang: \"ja\""), None);
+        assert_eq!(
+            named_language("{\"to\":\"x\",\"language\" : \"ja-JP\"}"),
+            Some("ja-JP")
+        );
+        assert_eq!(
+            named_language("{\"language\":3,\"lang\":\"ko\"}"),
+            Some("ko")
+        );
+        assert_eq!(named_language("a \"language\""), None);
+    }
+
+    #[test]
+    fn a_listed_font_that_is_gone_is_not_offered() {
+        let dir = tempfile::tempdir().expect("dir");
+        let font = "/fonts/google/ofl/passionone/PassionOne-Bold.ttf";
+        let path = dir.path().join("a.ttf");
+        std::fs::copy(env!("CARGO_MANIFEST_DIR").to_owned() + font, &path).expect("copy");
+        let list = FontList::of(&[dir.path().to_owned()]);
+        std::fs::remove_file(path).expect("remove");
+        let count = |fonts: FontLibrary| fonts.families().iter().map(|f| f.variants).sum::<usize>();
+        let listed = FontLibrary::listed(&[dir.path()], list);
+        assert_eq!(count(listed), count(FontLibrary::embedded_only()));
     }
 
     #[test]

@@ -17,7 +17,7 @@ use crate::bundle::{Bundle, BundleError, BundleFile, MAX_FILES};
 use crate::config::Config;
 use crate::diagnostics::Diagnostic;
 use crate::error::ApiError;
-use crate::fonts::FontList;
+use crate::fonts::{FontLibrary, FontList};
 use crate::job_io::{JobOutputPreview, PDF_NAME, PreparedJob, preview_filename};
 use crate::metrics::Metrics;
 use crate::principal::TenantId;
@@ -241,6 +241,15 @@ impl RenderService {
             font_list,
             metrics,
         }
+    }
+
+    /// The fonts as the workers see them.
+    pub fn fonts(&self) -> FontLibrary {
+        let list = self
+            .font_list
+            .as_ref()
+            .and_then(|list| FontList::read(list.path()));
+        FontLibrary::listed(&self.font_dirs, list.unwrap_or_default())
     }
 
     pub fn templates(&self) -> &Catalog {

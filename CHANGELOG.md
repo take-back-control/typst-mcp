@@ -14,7 +14,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Changed
 
-- A document is ready sooner: the server reads the fonts once at start and no longer for every document. Fonts added to its folder later count after a restart.
+- A document is ready sooner: the server reads the fonts once at start and no longer for every document. Fonts added to its folder later count after a restart, also in `typst_fonts`.
 - `typst_fonts` with a `query` leaves out the scripts that do not match it.
 - `typst_upload_template` says in `note` until when the template is kept, and `typst_link` that links are short-lived.
 - The instructions say how long a link works and a document is kept on this server.

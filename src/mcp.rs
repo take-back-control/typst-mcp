@@ -497,7 +497,7 @@ impl TypstMcp {
         &self,
         Parameters(args): Parameters<FontArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let fonts = crate::fonts::FontLibrary::new(&self.config.font_dirs);
+        let fonts = self.render.fonts();
         let needle = args.query.map(|q| q.to_lowercase());
         let wanted = |text: &str| {
             needle

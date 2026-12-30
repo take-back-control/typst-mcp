@@ -19,7 +19,7 @@ use std::time::Duration;
 use crate::bundle::{Bundle, BundleFile, FileContent};
 use crate::compile::{CompileOptions, Preview, compile};
 use crate::diagnostics;
-use crate::fonts::FontLibrary;
+use crate::fonts::{FontLibrary, FontList};
 use crate::job_io::{PDF_NAME, picture_filename, preview_filename};
 use crate::protocol::{Job, JobFileKind, JobPreview, JobResult, read_frame, write_frame};
 use crate::templates::{
@@ -106,10 +106,7 @@ fn execute(job: &Job) -> JobResult {
     }
 
     // Without a readable list the worker reads the fonts itself.
-    let listed = job.font_list.as_ref().and_then(|path| {
-        let list = std::fs::read(path).ok()?;
-        serde_json::from_slice(&list).ok()
-    });
+    let listed = job.font_list.as_deref().and_then(FontList::read);
     let fonts = Arc::new(FontLibrary::for_text(
         &job.font_dirs,
         listed.unwrap_or_default(),
@@ -163,9 +160,11 @@ fn texts(job: &Job, bundle: &Bundle) -> [String; 2] {
             }
             _ => None,
         });
-        files
-            .chain(job.inputs.values().map(String::as_str))
-            .collect()
+        let inputs = job.inputs.iter().map(|(name, value)| match name.as_str() {
+            "language" | "lang" => format!("\"{name}\": \"{value}\"\n"),
+            _ => value.clone(),
+        });
+        files.map(ToOwned::to_owned).chain(inputs).collect()
     };
     [text(job.main == GENERATED_MAIN), text(false)]
 }
@@ -253,7 +252,6 @@ mod tests {
 
     use super::*;
     use crate::bundle::BundleFile;
-    use crate::fonts::FontList;
     use crate::job_io::PreparedJob;
     use crate::protocol::JobLimits;
 
@@ -316,5 +314,13 @@ mod tests {
         let japanese = format!("{label})\n#set text(lang: \"ja\"");
         assert_eq!(first(own, &japanese, "山田花", &[]), "Noto Sans JP");
         assert_eq!(first(own, label, "Marco", &[]), "Noto Sans JP");
+        // The caller says it, also where the template takes it from there.
+        let taken = format!("{label})\n#set text(lang: sys.inputs.language");
+        let says = |language| [("language", language)];
+        assert_eq!(first(own, &taken, "山田花", &says("ja")), "Noto Sans JP");
+        assert_eq!(first(own, &japanese, "王小明", &says("zh")), "Noto Sans SC");
+        // One part in Japanese does not make it a Japanese document.
+        let part = format!("{label})\n#text(lang: \"ja\")[国]\n#(");
+        assert_eq!(first(own, &part, "王小明", &[]), "Noto Sans SC");
     }
 }
