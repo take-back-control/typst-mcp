@@ -189,8 +189,9 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
         Ok(doc) => doc,
         Err(errors) => {
             // Errors first: whoever reads this wants the failure, not the warnings.
+            let syntax = errors.iter().any(|error| world.is_syntax_error(error));
             let mut errors = diagnostics::collect(world, &errors);
-            if world.has_syntax_error() {
+            if syntax {
                 errors.push(Diagnostic::bare(
                     Severity::Warning,
                     "only the syntax was checked; wrong names and values show once it is right",
@@ -527,8 +528,14 @@ mod tests {
             "diagnostics must carry a line: {first:?}"
         );
         assert!(diags[1].message.starts_with("only the syntax"), "{diags:?}");
-        let err = compile(&bundle("#totl"), fonts(), &CompileOptions::default())
-            .expect_err("should fail");
+        // A broken file that the document does not read is not the cause.
+        let files = vec![
+            BundleFile::text("main.typ", "#totl"),
+            BundleFile::text("old.typ", "#let x = ("),
+        ];
+        let wrong_name = Bundle::new("main.typ", files, BTreeMap::new(), 1 << 20).expect("bundle");
+        let err =
+            compile(&wrong_name, fonts(), &CompileOptions::default()).expect_err("should fail");
         assert_eq!(err.diagnostics().len(), 1);
     }
 

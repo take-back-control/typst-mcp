@@ -441,8 +441,8 @@ impl TypstMcp {
                 let mut answer = serde_json::to_value(uploaded)
                     .map_err(|error| McpError::internal_error(error.to_string(), None))?;
                 answer["note"] = format!(
-                    "Render with this id as `template`. The template is kept until {kept_until}; \
-                     keep its files to upload it again after that."
+                    "Render with this id as `template`. The template is kept until {kept_until} at the \
+                     latest; keep its files to upload it again after that."
                 )
                 .into();
                 json_result(answer)

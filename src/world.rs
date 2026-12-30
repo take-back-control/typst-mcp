@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use typst::LibraryExt;
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::utils::LazyHash;
-use typst_library::diag::{FileError, FileResult};
+use typst_library::diag::{FileError, FileResult, SourceDiagnostic};
 use typst_library::foundations::{Bytes, Datetime, Dict, Duration, IntoValue, Str};
 use typst_library::text::{Font, FontBook};
 use typst_library::{Library, World};
@@ -106,12 +106,16 @@ impl BundleWorld {
         self.main
     }
 
-    /// Whether a source cannot be parsed. Typst then stops before it runs anything
-    /// in that source.
-    pub fn has_syntax_error(&self) -> bool {
-        self.sources
-            .values()
-            .any(|source| !source.root().errors_and_warnings().0.is_empty())
+    /// Whether `error` says that a source cannot be parsed. Typst runs nothing in
+    /// such a source.
+    pub fn is_syntax_error(&self, error: &SourceDiagnostic) -> bool {
+        let source = error.span.id().and_then(|id| self.sources.get(&id));
+        source.is_some_and(|source| {
+            let (known, _) = source.root().errors_and_warnings();
+            known
+                .iter()
+                .any(|known| known.span == error.span && known.message == error.message)
+        })
     }
 
     /// Why a lookup failed, phrased for whoever has to fix the document.
