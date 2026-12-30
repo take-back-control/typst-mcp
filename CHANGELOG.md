@@ -2,6 +2,12 @@
 
 All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- A font is no longer refused because the letters `SVG ` happen to be somewhere in it. Only a font that has pictures is.
+
 ## [0.7.0] - 2026-12-30
 
 ### Breaking

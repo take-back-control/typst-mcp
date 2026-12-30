@@ -20,6 +20,8 @@ typst-library = "0.15.1"
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
 typst-render = "0.15.1"
+# Reads a font's list of tables the way typst does; keep in step with typst's own.
+ttf-parser = "0.25.1"
 typst-kit = { version = "0.15.1", default-features = false, features = [
     "embedded-fonts",
     "scan-fonts",

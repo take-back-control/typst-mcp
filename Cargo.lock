@@ -4420,6 +4420,7 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "ttf-parser",
  "typst",
  "typst-kit",
  "typst-layout",

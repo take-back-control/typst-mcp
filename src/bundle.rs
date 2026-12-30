@@ -167,6 +167,21 @@ pub struct Bundle {
     inputs: BTreeMap<String, String>,
 }
 
+/// Whether a font file has an `SVG ` table. One that cannot be read counts as
+/// having one if the name of the table is in it.
+fn has_pictures(font: &[u8]) -> bool {
+    if !font.windows(4).any(|tag| tag == b"SVG ") {
+        return false;
+    }
+    (0..ttf_parser::fonts_in_collection(font).unwrap_or(1)).any(|index| {
+        ttf_parser::RawFace::parse(font, index).map_or(true, |face| {
+            face.table_records
+                .into_iter()
+                .any(|record| record.tag == ttf_parser::Tag::from_bytes(b"SVG "))
+        })
+    })
+}
+
 impl Bundle {
     /// Validate `files` and `main`, enforcing the path rules and the size budget.
     pub fn new(
@@ -201,9 +216,7 @@ impl Bundle {
             // Typst reads the files that a picture in a font's `SVG ` table names
             // from the disk of the server. The table may be compressed, so a font
             // that has one is refused as a whole.
-            if crate::job_io::is_font_path(&path)
-                && file.content.as_bytes().windows(4).any(|tag| tag == b"SVG ")
-            {
+            if crate::job_io::is_font_path(&path) && has_pictures(file.content.as_bytes()) {
                 return Err(BundleError::PictureFont(path));
             }
             // Two different raw spellings can normalise to the same path, so this
@@ -269,6 +282,25 @@ mod tests {
         for path in ["main.typ", "assets/logo.svg", "a/b/c/d.json", "My File.typ"] {
             assert_eq!(normalise_path(path).as_deref(), Ok(path), "{path}");
         }
+    }
+
+    #[test]
+    fn the_name_of_the_table_elsewhere_in_a_font_is_no_picture() {
+        // One table, with the letters in its content.
+        let font = |tag: &[u8; 4]| {
+            let mut font = b"\0\x01\0\0\0\x01\0\x10\0\0\0\0".to_vec();
+            font.extend(tag);
+            font.extend([0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 4]);
+            font.extend(b"SVG ");
+            font
+        };
+        assert!(!has_pictures(&font(b"glyf")));
+        assert!(has_pictures(&font(b"SVG ")));
+        // Two fonts in one file, the second with pictures.
+        let mut both = b"ttcf\0\x01\0\0\0\0\0\x02\0\0\0\x14\0\0\0\x34".to_vec();
+        both.extend(font(b"glyf"));
+        both.extend(font(b"SVG "));
+        assert!(has_pictures(&both));
     }
 
     #[test]
