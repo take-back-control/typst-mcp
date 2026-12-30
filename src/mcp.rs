@@ -145,7 +145,7 @@ pub struct UploadTemplateArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FontArgs {
-    /// Case-insensitive substring to filter family names by.
+    /// Part of a family name, of a script such as `Tamil`, or `monospace`.
     #[serde(default)]
     pub query: Option<String>,
 }
@@ -378,7 +378,8 @@ impl TypstMcp {
     }
 
     #[tool(
-        description = "Create a tenant-scoped ephemeral template from text files. Include \
+        description = "Create a template of the caller's own from text files. It is kept for \
+                       a limited time only; the answer says until when. Include \
                        the Typst sources and a template.toml such as:\n\n\
                        name = \"memo\"\n\
                        kind = \"wrapper\"\n\
@@ -436,10 +437,15 @@ impl TypstMcp {
                     diagnostic_count: uploaded.warnings.len(),
                 }
                 .emit();
-                json_result(
-                    serde_json::to_value(uploaded)
-                        .map_err(|error| McpError::internal_error(error.to_string(), None))?,
+                let kept_until = utc_minute(uploaded.expires_at);
+                let mut answer = serde_json::to_value(uploaded)
+                    .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+                answer["note"] = format!(
+                    "Render with this id as `template`. The template is kept until {kept_until}; \
+                     keep its files to upload it again after that."
                 )
+                .into();
+                json_result(answer)
             }
             Err(error) => {
                 crate::audit::AuditEvent {
@@ -462,7 +468,7 @@ impl TypstMcp {
     #[tool(
         description = "List the font families installed on this server. A render warns about \
                        an unavailable family and uses another one; this lists the ones that \
-                       work, with their weights, and for scripts beyond Latin which families have them. An \
+                       work, with their weights and whether they are monospace, and for scripts beyond Latin which families have them. An \
                        empty list there means that no font can print it.",
         annotations(
             read_only_hint = true,
@@ -477,26 +483,31 @@ impl TypstMcp {
     ) -> Result<CallToolResult, McpError> {
         let fonts = crate::fonts::FontLibrary::new(&self.config.font_dirs);
         let needle = args.query.map(|q| q.to_lowercase());
+        let wanted = |text: &str| {
+            needle
+                .as_ref()
+                .is_none_or(|n| text.to_lowercase().contains(n))
+        };
         let families: std::collections::BTreeMap<String, String> = fonts
             .families()
             .into_iter()
-            .filter(|f| {
-                needle
-                    .as_ref()
-                    .is_none_or(|n| f.name.to_lowercase().contains(n))
-            })
+            .filter(|f| wanted(&f.name) || wanted(&f.styles))
             .map(|f| (f.name, f.styles))
             .collect();
-        json_result(serde_json::json!({
-            "total": families.len(),
-            "families": families,
-            "scripts": fonts.scripts(),
-        }))
+        let mut scripts = fonts.scripts();
+        scripts.retain(|script, _| wanted(script));
+        let mut answer = serde_json::json!({ "total": families.len(), "families": families });
+        if !scripts.is_empty() {
+            answer["scripts"] = serde_json::json!(scripts);
+        }
+        json_result(answer)
     }
 
     #[tool(
         description = "Mint a fresh link to a rendered document that opens in a browser \
-                       without a credential. Use this to hand a document to a person. A link \
+                       without a credential. Use this to hand a document to a person. The \
+                       server limits how long, often to minutes for a link and hours for the \
+                       document; the answer says until when. A link \
                        that has ended can be replaced by a new one while the document is kept.",
         annotations(
             read_only_hint = true,

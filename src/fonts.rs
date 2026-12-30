@@ -4,7 +4,7 @@ use std::path::Path;
 
 use typst::utils::LazyHash;
 use typst_kit::fonts::{self, FontStore};
-use typst_library::text::{Font, FontBook, FontInfo, FontStyle, Tag};
+use typst_library::text::{Font, FontBook, FontFlags, FontInfo, FontStyle, Tag};
 
 /// A font family as reported to callers.
 ///
@@ -14,7 +14,8 @@ use typst_library::text::{Font, FontBook, FontInfo, FontStyle, Tag};
 pub struct FontFamily {
     pub name: String,
     pub variants: usize,
-    /// The weights, as in `400, 700, italic` or, for a variable font, `100-900`.
+    /// The weights, as in `400, 700, italic` or, for a variable font, `100-900`, then
+    /// `monospace`.
     pub styles: String,
 }
 
@@ -142,6 +143,13 @@ fn styles(infos: &[&FontInfo]) -> String {
     if infos.iter().any(|info| slanted(&info)) {
         weights.push("italic".to_owned());
     }
+    // Serif fonts do not say so reliably; Libertinus Serif does not.
+    if infos
+        .iter()
+        .any(|info| info.flags.contains(FontFlags::MONOSPACE))
+    {
+        weights.push("monospace".to_owned());
+    }
     weights.join(", ")
 }
 
@@ -153,7 +161,7 @@ mod tests {
     fn a_family_says_its_weights() {
         let fonts = FontLibrary::embedded_only().families();
         let styles = |name: &str| &fonts.iter().find(|f| f.name == name).expect(name).styles;
-        assert_eq!(styles("DejaVu Sans Mono"), "400, 700, italic");
+        assert_eq!(styles("DejaVu Sans Mono"), "400, 700, italic, monospace");
     }
 
     #[test]

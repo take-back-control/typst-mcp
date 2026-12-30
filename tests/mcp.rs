@@ -1068,6 +1068,17 @@ async fn fonts_can_be_queried_so_a_model_stops_guessing() {
         )
         .await;
     assert!(text_of(&result).contains("IBM Plex Sans"), "{result}");
+    let found = json_content_of(&result);
+    assert!(found.get("scripts").is_none(), "{found}");
+    let find = async |query: &str| {
+        let query = serde_json::json!({ "query": query });
+        json_content_of(&call_tool(&server, "typst_fonts", query).await)
+    };
+    let tamil = find("tamil").await;
+    assert_eq!(tamil["scripts"]["Tamil"][0], "Noto Sans Tamil", "{tamil}");
+    let fixed = find("monospace").await;
+    assert!(fixed["families"]["IBM Plex Mono"].is_string(), "{fixed}");
+    assert!(fixed["families"].get("Inter").is_none(), "{fixed}");
 }
 
 #[tokio::test]
@@ -1230,6 +1241,8 @@ async fn an_upload_without_a_fixture_says_it_was_not_tested() {
     assert!(warnings.contains("not test-rendered"), "{warnings}");
     let result = call_tool(&server, "typst_upload_template", upload(true)).await;
     assert_eq!(json_content_of(&result)["warnings"], serde_json::json!([]));
+    let note = json_content_of(&result)["note"].to_string();
+    assert!(note.contains(" UTC"), "{note}");
     let id = json_content_of(&result)["id"].as_str().unwrap().to_owned();
     let by_name = serde_json::json!({ "template": "memo", "body": "Hi" });
     let refused = call_tool(&server, "typst_render", by_name).await;

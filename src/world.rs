@@ -106,6 +106,14 @@ impl BundleWorld {
         self.main
     }
 
+    /// Whether a source cannot be parsed. Typst then stops before it runs anything
+    /// in that source.
+    pub fn has_syntax_error(&self) -> bool {
+        self.sources
+            .values()
+            .any(|source| !source.root().errors_and_warnings().0.is_empty())
+    }
+
     /// Why a lookup failed, phrased for whoever has to fix the document.
     fn missing(id: FileId) -> FileError {
         // A package import is a different failure from a typo, and saying so saves a

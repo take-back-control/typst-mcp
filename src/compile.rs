@@ -189,7 +189,13 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
         Ok(doc) => doc,
         Err(errors) => {
             // Errors first: whoever reads this wants the failure, not the warnings.
-            let errors = diagnostics::collect(world, &errors);
+            let mut errors = diagnostics::collect(world, &errors);
+            if world.has_syntax_error() {
+                errors.push(Diagnostic::bare(
+                    Severity::Warning,
+                    "only the syntax was checked; wrong names and values show once it is right",
+                ));
+            }
             return Err(CompileError::with(CompileErrorKind::Source, errors).extend(warnings));
         }
     };
@@ -520,6 +526,10 @@ mod tests {
             first.line.is_some(),
             "diagnostics must carry a line: {first:?}"
         );
+        assert!(diags[1].message.starts_with("only the syntax"), "{diags:?}");
+        let err = compile(&bundle("#totl"), fonts(), &CompileOptions::default())
+            .expect_err("should fail");
+        assert_eq!(err.diagnostics().len(), 1);
     }
 
     #[test]

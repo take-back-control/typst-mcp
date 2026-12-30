@@ -4,6 +4,17 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ## [Unreleased]
 
+### Added
+
+- Tamil text prints, with Noto Sans Tamil.
+- `typst_fonts` says which fonts are monospace, and `query` also finds this word and scripts such as `Tamil`.
+
+### Changed
+
+- `typst_fonts` with a `query` leaves out the scripts that do not match it.
+- `typst_upload_template` says in `note` until when the template is kept, and `typst_link` that links are short-lived.
+- After an error in the syntax, a warning says that names and values are only checked once it is right.
+
 ### Fixed
 
 - A font is no longer refused because the letters `SVG ` happen to be somewhere in it. Only a font that has pictures is.

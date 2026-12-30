@@ -20,3 +20,6 @@ ofl/notoserif
 # Fallback for Simplified Chinese and Thai text.
 ofl/notosanssc
 ofl/notosansthai
+
+# Fallback for Tamil text.
+ofl/notosanstamil
