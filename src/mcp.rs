@@ -281,6 +281,8 @@ impl TypstMcp {
     #[tool(
         description = "Compile a Typst document with no template. Use this for one-off \
                        documents, or to try something out before committing it to a template. \
+                       Packages (`@preview/...`) are not available: draw a chart with Typst \
+                       shapes or give it as an SVG in `files`. The result is a PDF. \
                        The returned `url` needs the caller's token; for a link a person can \
                        open, pass job_id to typst_link.",
         annotations(
@@ -469,7 +471,8 @@ impl TypstMcp {
         description = "List the font families installed on this server. A render warns about \
                        an unavailable family and uses another one; this lists the ones that \
                        work, with their weights and whether they are monospace, and for scripts beyond Latin which families have them. An \
-                       empty list there means that no font can print it.",
+                       empty list there means that no font can print it. A Chinese font under \
+                       Japanese prints the signs in their Chinese shapes.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -673,7 +676,7 @@ impl ServerHandler for TypstMcp {
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::from_build_env())
             .with_protocol_version(PROTOCOL)
-            .with_instructions(
+            .with_instructions(format!(
                 "Renders branded PDFs with Typst.\n\n\
                  Start with `typst_templates` to see what is available, then \
                  `typst_template_schema` for the one you want; for a one-off page without a \
@@ -685,10 +688,23 @@ impl ServerHandler for TypstMcp {
                  catch a layout problem before handing the document to someone.\n\n\
                  Compile errors come back with a file, a line and a column pointing at your \
                  own markup: read them and try again. Use `typst_link` to produce a link a \
-                 person can open."
-                    .to_string(),
-            )
+                 person can open. On this server a link works for at most {}, and a document \
+                 is kept for {}.",
+                spoken(self.config.signed_url_ttl),
+                spoken(self.config.limits.output_ttl),
+            ))
     }
+}
+
+/// `15 minutes`, `2 hours`: whole hours where they fit.
+fn spoken(time: std::time::Duration) -> String {
+    let minutes = time.as_secs().div_ceil(60);
+    let (count, unit) = if minutes >= 60 && minutes.is_multiple_of(60) {
+        (minutes / 60, "hour")
+    } else {
+        (minutes, "minute")
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
 /// Bound how many pages a caller can ask to see at once.
@@ -741,6 +757,15 @@ fn json_result(value: serde_json::Value) -> Result<CallToolResult, McpError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_is_said_in_words() {
+        let said = |seconds| spoken(std::time::Duration::from_secs(seconds));
+        assert_eq!(said(15 * 60), "15 minutes");
+        assert_eq!(said(90 * 60), "90 minutes");
+        assert_eq!(said(60 * 60), "1 hour");
+        assert_eq!(said(7 * 24 * 60 * 60), "168 hours");
+    }
 
     #[test]
     fn the_protocol_version_is_pinned_to_the_current_spec() {
