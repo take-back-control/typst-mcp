@@ -42,6 +42,9 @@ pub struct Job {
     pub inputs: BTreeMap<String, String>,
     #[serde(default)]
     pub font_dirs: Vec<PathBuf>,
+    /// A [`crate::fonts::FontList`] of the directories the parent knows.
+    #[serde(default)]
+    pub font_list: Option<PathBuf>,
     /// Parent-created directory in which the worker writes fixed output names.
     pub output_dir: PathBuf,
     pub limits: JobLimits,
@@ -186,6 +189,7 @@ mod tests {
             ],
             inputs: BTreeMap::from([("locale".into(), "de".into())]),
             font_dirs: vec![],
+            font_list: None,
             output_dir: "/tmp/job/output".into(),
             limits: JobLimits::default(),
         }

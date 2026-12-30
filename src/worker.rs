@@ -105,7 +105,16 @@ fn execute(job: &Job) -> JobResult {
         }
     }
 
-    let fonts = Arc::new(FontLibrary::for_text(&job.font_dirs, &texts(job, &bundle)));
+    // Without a readable list the worker reads the fonts itself.
+    let listed = job.font_list.as_ref().and_then(|path| {
+        let list = std::fs::read(path).ok()?;
+        serde_json::from_slice(&list).ok()
+    });
+    let fonts = Arc::new(FontLibrary::for_text(
+        &job.font_dirs,
+        listed.unwrap_or_default(),
+        &texts(job, &bundle),
+    ));
     let options = CompileOptions {
         max_pages: job.limits.max_pages,
         preview_pages: job.limits.preview_pages.clone(),
@@ -244,6 +253,7 @@ mod tests {
 
     use super::*;
     use crate::bundle::BundleFile;
+    use crate::fonts::FontList;
     use crate::job_io::PreparedJob;
     use crate::protocol::JobLimits;
 
@@ -266,11 +276,11 @@ mod tests {
 
     #[test]
     fn the_letters_of_a_document_come_from_its_text_and_not_from_the_labels_of_the_template() {
-        let first = |main: &str, inputs: &[(&str, &str)]| {
+        let first = |main: &str, label: &str, to: &str, inputs: &[(&str, &str)]| {
             let root = tempfile::tempdir().expect("root");
             let files = vec![
-                BundleFile::text(main, "#let label = (de: \"Telefon\", zh: \"电话\")"),
-                BundleFile::text("data.json", "{\"to\":\"佐藤さんへ\"}"),
+                BundleFile::text(main, format!("#let label = (de: \"Telefon\", {label})")),
+                BundleFile::text("data.json", format!("{{\"to\":\"{to}\"}}")),
             ];
             let inputs = inputs
                 .iter()
@@ -280,7 +290,8 @@ mod tests {
             let job = PreparedJob::stage(root.path(), &bundle, vec![], JobLimits::default())
                 .expect("stage");
             let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts");
-            let fonts = FontLibrary::for_text(&[fonts], &texts(job.job(), &bundle));
+            let fonts =
+                FontLibrary::for_text(&[fonts], FontList::default(), &texts(job.job(), &bundle));
             let mut index = 0;
             while let Some(info) = fonts.book().info(index) {
                 if info.family.starts_with("Noto Sans ") && info.coverage.contains('国' as u32) {
@@ -290,9 +301,20 @@ mod tests {
             }
             panic!("no East Asian font")
         };
-        assert_eq!(first(GENERATED_MAIN, &[]), "Noto Sans JP");
+        let (own, chinese) = (GENERATED_MAIN, "zh: \"电话\"");
+        assert_eq!(first(own, chinese, "佐藤さんへ", &[]), "Noto Sans JP");
         // Without a template all of it is the caller's.
-        assert_eq!(first("main.typ", &[]), "Noto Sans SC");
-        assert_eq!(first(GENERATED_MAIN, &[("note", "电话")]), "Noto Sans SC");
+        assert_eq!(
+            first("main.typ", chinese, "佐藤さんへ", &[]),
+            "Noto Sans SC"
+        );
+        let note = [("note", "电话")];
+        assert_eq!(first(own, chinese, "佐藤さんへ", &note), "Noto Sans SC");
+        // Letters that both languages have are Chinese, unless the template sets another.
+        let label = "ja: \"電話番号はこちら\"";
+        assert_eq!(first(own, label, "王小明", &[]), "Noto Sans SC");
+        let japanese = format!("{label})\n#set text(lang: \"ja\"");
+        assert_eq!(first(own, &japanese, "山田花", &[]), "Noto Sans JP");
+        assert_eq!(first(own, label, "Marco", &[]), "Noto Sans JP");
     }
 }

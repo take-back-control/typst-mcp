@@ -5,16 +5,19 @@
 //! store, or what they report.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
 use thiserror::Error;
 
 use crate::bundle::{Bundle, BundleError, BundleFile, MAX_FILES};
 use crate::config::Config;
 use crate::diagnostics::Diagnostic;
 use crate::error::ApiError;
+use crate::fonts::FontList;
 use crate::job_io::{JobOutputPreview, PDF_NAME, PreparedJob, preview_filename};
 use crate::metrics::Metrics;
 use crate::principal::TenantId;
@@ -193,6 +196,15 @@ impl RenderError {
     }
 }
 
+fn write_font_list(dir: &Path, font_dirs: &[PathBuf]) -> std::io::Result<NamedTempFile> {
+    let mut file = NamedTempFile::new_in(dir)?;
+    let mut writer = BufWriter::new(&mut file);
+    serde_json::to_writer(&mut writer, &FontList::of(font_dirs))?;
+    writer.flush()?;
+    drop(writer);
+    Ok(file)
+}
+
 /// Renders documents and stores the results.
 pub struct RenderService {
     compiler: CompileService,
@@ -201,6 +213,8 @@ pub struct RenderService {
     signer: Signer,
     config: Arc<Config>,
     font_dirs: Vec<PathBuf>,
+    /// For the workers; `None` when it could not be written.
+    font_list: Option<NamedTempFile>,
     metrics: Arc<Metrics>,
 }
 
@@ -214,6 +228,9 @@ impl RenderService {
         metrics: Arc<Metrics>,
     ) -> Self {
         let font_dirs = config.font_dirs.clone();
+        let font_list = write_font_list(&config.data_dir.join("tmp"), &font_dirs)
+            .inspect_err(|err| tracing::warn!(%err, "no font list; each render reads the fonts"))
+            .ok();
         Self {
             compiler,
             templates,
@@ -221,6 +238,7 @@ impl RenderService {
             signer,
             config,
             font_dirs,
+            font_list,
             metrics,
         }
     }
@@ -270,13 +288,14 @@ impl RenderService {
         source_map: SourceMap,
         limits: JobLimits,
     ) -> Result<CompiledDocument, RenderError> {
-        let prepared = PreparedJob::stage(
+        let mut prepared = PreparedJob::stage(
             &self.config.data_dir.join("tmp"),
             &bundle,
             self.font_dirs.clone(),
             limits,
         )
         .map_err(RenderError::Workspace)?;
+        prepared.set_font_list(self.font_list.as_ref().map(|list| list.path().to_owned()));
 
         let result = self.compiler.run(slot, &prepared).await?;
         match result {

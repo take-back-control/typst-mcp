@@ -42,7 +42,7 @@ All three take `language`: `en` (the default) or `de` for German dates and label
 **Fonts.** Latin, Greek, Cyrillic, Chinese (Noto Sans SC), Japanese (Noto Sans JP), Korean (Noto Sans KR), Thai (Noto Sans Thai) and Tamil (Noto Sans Tamil) text
 prints with the fonts in the image. Arabic
 prints in a plain fixed-width font. Chinese, Japanese and Korean share letters that look different: the text of the document decides
-which font comes first, and a template that is always in one of these languages names its font. A render warns about characters no font has, such as
+which font comes first. A template in Japanese or Korean sets `lang`, so that a name alone gets the right letters too. A render warns about characters no font has, such as
 emoji. Text inside an SVG image is not checked, and Chinese prints very thin there.
 
 A deployment can add its own templates from a second directory that only allowlisted

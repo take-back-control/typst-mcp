@@ -102,6 +102,7 @@ impl PreparedJob {
                 files,
                 inputs: bundle.inputs().clone(),
                 font_dirs,
+                font_list: None,
                 output_dir,
                 limits,
             },
@@ -111,6 +112,10 @@ impl PreparedJob {
 
     pub fn job(&self) -> &Job {
         &self.job
+    }
+
+    pub fn set_font_list(&mut self, list: Option<PathBuf>) {
+        self.job.font_list = list;
     }
 
     pub fn limits_mut(&mut self) -> &mut JobLimits {

@@ -12,7 +12,7 @@ use typst_layout::PagedDocument;
 use typst_library::layout::{Frame, FrameItem};
 use typst_mcp::bundle::{Bundle, BundleFile};
 use typst_mcp::compile::{CompileOptions, compile};
-use typst_mcp::fonts::FontLibrary;
+use typst_mcp::fonts::{FontLibrary, FontList};
 use typst_mcp::principal::TenantId;
 use typst_mcp::templates::{
     Catalog, CatalogError, PRIVATE_LABEL, TemplateKind, TemplateSet, check_schema,
@@ -712,7 +712,11 @@ fn fonts_in(text: &str) -> Vec<&'static str> {
         1 << 20,
     )
     .expect("bundle");
-    let fonts = Arc::new(FontLibrary::for_text(&[repo("fonts")], &[text]));
+    let fonts = Arc::new(FontLibrary::for_text(
+        &[repo("fonts")],
+        FontList::default(),
+        &[text],
+    ));
     let options = CompileOptions {
         preview_pages: vec![],
         ..Default::default()
@@ -724,11 +728,35 @@ fn fonts_in(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// A worker gets the list as JSON and must see the same fonts as by reading them.
+#[test]
+fn a_font_list_stands_for_the_fonts_themselves() {
+    let dirs = [repo("fonts")];
+    let list = serde_json::to_vec(&FontList::of(&dirs)).expect("list");
+    let list: FontList = serde_json::from_slice(&list).expect("list");
+    let listed = FontLibrary::for_text(&dirs, list, &["안녕"]);
+    let read = FontLibrary::for_text(&dirs, FontList::default(), &["안녕"]);
+    let mut count = 0;
+    while let Some(info) = read.book().info(count) {
+        assert_eq!(listed.book().info(count), Some(info));
+        count += 1;
+    }
+    assert!(count > 50 && listed.book().info(count).is_none());
+    assert!(listed.font(count - 1).is_some());
+}
+
 #[test]
 fn each_east_asian_language_gets_its_own_letter_shapes() {
     assert_eq!(fonts_in("我们直接写国家的名字"), ["NotoSansSC"]);
     assert_eq!(fonts_in("佐藤さんへ、直接ご連絡ください"), ["NotoSansJP"]);
     assert_eq!(fonts_in("새해 복 많이 받으세요 大韓民國"), ["NotoSansKR"]);
+    // Half-width kana, and Korean in parts as in file names of a Mac.
+    let font = |text: &str| fonts_in(text).first().copied();
+    assert_eq!(font("直接 国 ｻﾄｳ"), Some("NotoSansJP"));
+    assert_eq!(
+        fonts_in("大韓民國 \u{1112}\u{1161}\u{11ab}"),
+        ["NotoSansKR"]
+    );
     // Kana beside Chinese: the font that has most of it, not a mix within a word.
     assert_eq!(fonts_in("我们写日本语 ありがとう"), ["NotoSansSC"]);
     assert_eq!(

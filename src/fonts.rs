@@ -1,10 +1,12 @@
 //! Font discovery.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use typst::utils::LazyHash;
-use typst_kit::fonts::{self, FontStore};
+use typst_kit::fonts::{self, FontPath, FontStore};
 use typst_library::text::{Font, FontBook, FontFlags, FontInfo, FontStyle, Tag};
 
 /// A font family as reported to callers.
@@ -22,8 +24,47 @@ pub struct FontFamily {
 
 /// Used for East Asian letters unless the text is clearly Japanese or Korean.
 const CHINESE_FAMILY: &str = "Noto Sans SC";
-/// The first letter of Japanese, below all Chinese and Korean ones.
-const EAST_ASIAN: char = '\u{3041}';
+/// The first letter of Korean when it is written in parts, below all others.
+const EAST_ASIAN: char = '\u{1100}';
+
+/// What is known of the fonts in some directories. The server reads it once at start:
+/// for a worker, which lives for one document, reading every font again takes longer than
+/// many a document.
+#[derive(Default, Serialize, Deserialize)]
+pub struct FontList(Vec<(PathBuf, Vec<ListedFont>)>);
+
+#[derive(Serialize, Deserialize)]
+struct ListedFont {
+    path: PathBuf,
+    index: u32,
+    info: FontInfo,
+}
+
+impl FontList {
+    pub fn of(dirs: &[PathBuf]) -> Self {
+        let list = |dir: &PathBuf| {
+            let listed = |(at, info): (FontPath, FontInfo)| ListedFont {
+                path: at.path,
+                index: at.index,
+                info,
+            };
+            (dir.clone(), fonts::scan(dir).map(listed).collect())
+        };
+        Self(dirs.iter().map(list).collect())
+    }
+
+    /// The fonts in `dir`, from the list or else from the disk.
+    fn take(&mut self, dir: &Path) -> Vec<(FontPath, FontInfo)> {
+        let Some(at) = self.0.iter().position(|(listed, _)| listed == dir) else {
+            return fonts::scan(dir).collect();
+        };
+        let font = |font: ListedFont| {
+            let ListedFont { path, index, info } = font;
+            (FontPath { path, index }, info)
+        };
+        self.0.swap_remove(at).1.into_iter().map(font).collect()
+    }
+}
 
 /// The fonts available to a compile: Typst's embedded defaults plus any scanned dirs.
 pub struct FontLibrary {
@@ -43,17 +84,21 @@ impl FontLibrary {
     /// Directories are scanned in order, and a missing directory is not an error —
     /// the same binary runs in a container with baked fonts and on a laptop without.
     pub fn new<P: AsRef<Path>>(dirs: &[P]) -> Self {
-        Self::for_text(dirs, &[""])
+        Self::for_text(dirs, FontList::default(), &[""])
     }
 
-    /// The same fonts, in the order that suits the first of `texts` that shows its language: where a document names no font
-    /// that has a letter, Typst takes the first of several equally good ones. Chinese,
-    /// Japanese and Korean share letters whose shapes differ.
-    pub fn for_text<P: AsRef<Path>, S: AsRef<str>>(dirs: &[P], texts: &[S]) -> Self {
+    /// The same fonts, in the order that suits the first of `texts` that shows its language:
+    /// where a document names no font that has a letter, Typst takes the first of several
+    /// equally good ones. Chinese, Japanese and Korean share letters whose shapes differ.
+    pub fn for_text<P: AsRef<Path>, S: AsRef<str>>(
+        dirs: &[P],
+        mut list: FontList,
+        texts: &[S],
+    ) -> Self {
         let mut store = FontStore::new();
         store.extend(fonts::embedded());
         for dir in dirs {
-            let mut found: Vec<_> = fonts::scan(dir.as_ref()).collect();
+            let mut found = list.take(dir.as_ref());
             let first = east_asian_family(&found, texts);
             found.sort_by(|(a, left), (b, right)| {
                 let later = |info: &FontInfo| info.family != first;
@@ -142,24 +187,39 @@ impl FontLibrary {
     }
 }
 
-/// The family for the East Asian letters of the first of `texts` that shows its language.
-/// Kana means Japanese and Hangul Korean, unless the text also has a letter that font
-/// lacks, as beside Chinese.
+/// The family for the East Asian letters of the first of `texts` that has any. Kana means
+/// Japanese and Hangul Korean, unless the text also has a letter that font lacks, as
+/// beside Chinese. Without either, the language that the last text, which is all of it,
+/// sets for Typst decides between Japanese, Korean and Chinese.
 fn east_asian_family<T, S: AsRef<str>>(found: &[(T, FontInfo)], texts: &[S]) -> &'static str {
+    let set_to = |language: &str| {
+        texts.last().is_some_and(|all| {
+            [": ", ":"]
+                .iter()
+                .any(|gap| all.as_ref().contains(&format!("lang{gap}\"{language}\"")))
+        })
+    };
     for text in texts {
         // Each letter once: a data file can have millions.
         let letters: BTreeSet<char> = text.as_ref().chars().filter(|c| *c >= EAST_ASIAN).collect();
-        let family = if letters.range('\u{3041}'..='\u{30fa}').next().is_some() {
+        let has = |range: RangeInclusive<char>| letters.range(range).next().is_some();
+        // Both also in their other form: half-width, and in parts.
+        let kana = has('\u{3041}'..='\u{30fa}') || has('\u{ff66}'..='\u{ff9d}');
+        let hangul = has('\u{ac00}'..='\u{d7a3}') || has('\u{1100}'..='\u{11ff}');
+        if !kana && !hangul && !has('\u{3400}'..='\u{9fff}') {
+            continue;
+        }
+        let family = if kana || !hangul && set_to("ja") {
             "Noto Sans JP"
-        } else if letters.range('\u{ac00}'..='\u{d7a3}').next().is_some() {
+        } else if hangul || set_to("ko") {
             "Noto Sans KR"
         } else {
-            continue;
+            return CHINESE_FAMILY;
         };
         let complete = found.iter().any(|(_, info)| {
             info.family == family
                 && letters
-                    .range(EAST_ASIAN..='\u{9fff}')
+                    .range('\u{3041}'..='\u{9fff}')
                     .all(|c| info.coverage.contains(*c as u32))
         });
         return if complete { family } else { CHINESE_FAMILY };
