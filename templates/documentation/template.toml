@@ -8,7 +8,8 @@ description = """
 Technical documentation — title page with product, version, status, date and \
 authors; contents; decimal-numbered sections; running heads; IBM Plex Mono code \
 blocks; note, tip and warning callouts; ruled tables. IBM Plex Serif and Sans. \
-Each `=` heading starts a new page, `==` does not."""
+Each `=` heading starts a new page, `==` does not. \
+Labels in English or German."""
 entrypoint = "documentation.typ"
 wrapper_fn = "documentation"
 

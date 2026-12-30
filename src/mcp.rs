@@ -504,14 +504,18 @@ impl TypstMcp {
                 .as_ref()
                 .is_none_or(|n| text.to_lowercase().contains(n))
         };
+        let mut scripts = fonts.scripts();
+        scripts.retain(|script, _| wanted(script));
+        // Who asks for a script wants the weights of its fonts too.
+        let of_script = |name: &String| {
+            needle.is_some() && scripts.values().any(|families| families.contains(name))
+        };
         let families: std::collections::BTreeMap<String, String> = fonts
             .families()
             .into_iter()
-            .filter(|f| wanted(&f.name) || wanted(&f.styles))
+            .filter(|f| wanted(&f.name) || wanted(&f.styles) || of_script(&f.name))
             .map(|f| (f.name, f.styles))
             .collect();
-        let mut scripts = fonts.scripts();
-        scripts.retain(|script, _| wanted(script));
         let mut answer = serde_json::json!({ "total": families.len(), "families": families });
         if !scripts.is_empty() {
             answer["scripts"] = serde_json::json!(scripts);

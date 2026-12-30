@@ -10,7 +10,8 @@ version = "1.0.0"
 description = """
 Invoice — seller and buyer blocks, number and dates, line items with quantity, \
 unit price and tax rate, tax grouped by rate, total due, payment details and \
-notes. Rendered from data alone; amounts use exact decimal arithmetic."""
+notes. Rendered from data alone; amounts use exact decimal arithmetic. \
+Labels in English or German."""
 entrypoint = "invoice.typ"
 wrapper_fn = "invoice"
 

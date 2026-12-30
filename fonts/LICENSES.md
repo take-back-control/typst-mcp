@@ -26,3 +26,5 @@ beside its font files.
 | `ofl/notosansjp` | `google/ofl/notosansjp/OFL.txt` |
 | `ofl/notosanskr` | `google/ofl/notosanskr/OFL.txt` |
 | `ofl/notosanstamil` | `google/ofl/notosanstamil/OFL.txt` |
+| `ofl/notonaskharabic` | `google/ofl/notonaskharabic/OFL.txt` |
+| `ofl/caveat` | `google/ofl/caveat/OFL.txt` |

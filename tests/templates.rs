@@ -113,6 +113,9 @@ fn the_baked_font_families_are_available() {
         "Noto Sans JP",
         "Noto Sans KR",
         "Noto Sans Thai",
+        "Noto Sans Tamil",
+        "Noto Naskh Arabic",
+        "Caveat",
     ] {
         assert!(
             fonts.has_family(family),
@@ -722,10 +725,30 @@ fn fonts_in(text: &str) -> Vec<&'static str> {
         ..Default::default()
     };
     let out = compile(&bundle, fonts, &options).expect("compiles");
-    ["NotoSansSC", "NotoSansJP", "NotoSansKR"]
+    let known = [
+        "NotoSansSC",
+        "NotoSansJP",
+        "NotoSansKR",
+        "NotoNaskhArabic",
+        "DejaVuSansMono",
+    ];
+    known
         .into_iter()
         .filter(|name| contains(&out.pdf, name))
         .collect()
+}
+
+/// The other font with Arabic letters is monospace, which leaves gaps inside the words.
+#[test]
+fn arabic_text_is_not_set_in_the_monospace_font() {
+    for text in [
+        "فاتورة",
+        "#set text(font: \"Inter\")\nفاتورة",
+        "= فاتورة *خبز* _قهوة_",
+        "Invoice فاتورة 200",
+    ] {
+        assert_eq!(fonts_in(text), ["NotoNaskhArabic"], "{text}");
+    }
 }
 
 /// A worker gets the list as JSON and must see the same fonts as by reading them.

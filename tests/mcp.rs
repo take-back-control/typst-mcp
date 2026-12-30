@@ -1076,6 +1076,13 @@ async fn fonts_can_be_queried_so_a_model_stops_guessing() {
     };
     let tamil = find("tamil").await;
     assert_eq!(tamil["scripts"]["Tamil"][0], "Noto Sans Tamil", "{tamil}");
+    // A script brings its fonts with their weights.
+    let arabic = find("arabic").await;
+    assert_eq!(
+        arabic["families"]["Noto Naskh Arabic"], "400-700",
+        "{arabic}"
+    );
+    assert_eq!(arabic["total"], 2, "{arabic}");
     let fixed = find("monospace").await;
     assert!(fixed["families"]["IBM Plex Mono"].is_string(), "{fixed}");
     assert!(fixed["families"].get("Inter").is_none(), "{fixed}");

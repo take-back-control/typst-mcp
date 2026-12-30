@@ -8,7 +8,8 @@ description = """
 Business letter — letterhead with the sender's address, a recipient block placed \
 for a window envelope, date and optional reference, subject, the body as Typst \
 markup, closing and signatory. A `#table` in the body gets thin rules and a bold \
-first row; give `columns` and `align`. IBM Plex Sans, A4 or US Letter."""
+first row; give `columns` and `align`. IBM Plex Sans, A4 or US Letter. \
+Dates and labels in English or German."""
 entrypoint = "letter.typ"
 wrapper_fn = "letter"
 

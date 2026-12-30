@@ -10,10 +10,14 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 - Korean text prints, with Noto Sans KR.
 - Japanese text prints in Japanese letter shapes, with Noto Sans JP. Before, it had the Chinese ones.
 - Tamil text prints, with Noto Sans Tamil.
+- Arabic text prints in a text font, Noto Naskh Arabic. Before, it had a monospace one with gaps inside the words.
+- Caveat, a handwriting font with Latin and Cyrillic letters.
 - `typst_fonts` says which fonts are monospace, and `query` also finds this word and scripts such as `Tamil`.
 
 ### Changed
 
+- `typst_fonts` with the name of a script lists the fonts for it with their weights. Before, `families` was empty.
+- The descriptions of the templates say in which languages they come.
 - A document is ready sooner: the server reads the fonts once at start and no longer for every document. Fonts added to its folder later count after a restart, also in `typst_fonts`.
 - `typst_fonts` with a `query` leaves out the scripts that do not match it.
 - `typst_upload_template` says in `note` until when the template is kept, and `typst_link` that links are short-lived.

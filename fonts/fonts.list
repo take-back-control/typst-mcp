@@ -27,3 +27,9 @@ ofl/notosanskr
 
 # Fallback for Tamil text.
 ofl/notosanstamil
+
+# Fallback for Arabic text: the only other one is monospace.
+ofl/notonaskharabic
+
+# A handwritten look, Latin and Cyrillic.
+ofl/caveat
