@@ -30,6 +30,7 @@ pub struct JobOutputPreview {
 pub struct JobOutputs {
     pub pdf: Vec<u8>,
     pub previews: Vec<JobOutputPreview>,
+    pub pictures: Vec<JobOutputPreview>,
 }
 
 /// A staged job whose private directory lives exactly as long as this value.
@@ -122,10 +123,25 @@ impl PreparedJob {
     }
 
     /// Read fixed worker outputs. No worker-returned path is ever trusted.
-    pub fn read_outputs(&self, previews: &[JobPreview]) -> io::Result<JobOutputs> {
-        let pdf = std::fs::read(self.job.output_dir.join(PDF_NAME))?;
-        let mut seen = HashSet::with_capacity(previews.len());
-        let previews = previews
+    pub fn read_outputs(
+        &self,
+        previews: &[JobPreview],
+        pictures: &[JobPreview],
+    ) -> io::Result<JobOutputs> {
+        Ok(JobOutputs {
+            pdf: std::fs::read(self.job.output_dir.join(PDF_NAME))?,
+            previews: self.read_pages(previews, preview_filename)?,
+            pictures: self.read_pages(pictures, picture_filename)?,
+        })
+    }
+
+    fn read_pages(
+        &self,
+        pages: &[JobPreview],
+        filename: fn(usize) -> String,
+    ) -> io::Result<Vec<JobOutputPreview>> {
+        let mut seen = HashSet::with_capacity(pages.len());
+        pages
             .iter()
             .map(|preview| {
                 if preview.page == 0 || !seen.insert(preview.page) {
@@ -138,11 +154,10 @@ impl PreparedJob {
                     page: preview.page,
                     width: preview.width,
                     height: preview.height,
-                    png: std::fs::read(self.job.output_dir.join(preview_filename(preview.page)))?,
+                    png: std::fs::read(self.job.output_dir.join(filename(preview.page)))?,
                 })
             })
-            .collect::<io::Result<Vec<_>>>()?;
-        Ok(JobOutputs { pdf, previews })
+            .collect()
     }
 }
 
@@ -167,6 +182,11 @@ impl AsRef<Job> for PreparedJob {
 /// Fixed preview filename inside the job output directory.
 pub fn preview_filename(page: usize) -> String {
     format!("page-{page}.png")
+}
+
+/// Fixed filename of a picture for a person inside the job output directory.
+pub fn picture_filename(page: usize) -> String {
+    format!("picture-{page}.png")
 }
 
 #[cfg(test)]

@@ -23,4 +23,6 @@ beside its font files.
 | `ofl/notoserif` | `google/ofl/notoserif/OFL.txt` |
 | `ofl/notosanssc` | `google/ofl/notosanssc/OFL.txt` |
 | `ofl/notosansthai` | `google/ofl/notosansthai/OFL.txt` |
+| `ofl/notosansjp` | `google/ofl/notosansjp/OFL.txt` |
+| `ofl/notosanskr` | `google/ofl/notosanskr/OFL.txt` |
 | `ofl/notosanstamil` | `google/ofl/notosanstamil/OFL.txt` |

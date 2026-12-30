@@ -848,12 +848,17 @@ async fn download(
         }
     }
 
+    let content_type = if name.ends_with(".png") {
+        "image/png"
+    } else {
+        "application/pdf"
+    };
     match state.render.store().get(&tenant, Kind::Output, &job, &name) {
         Ok(bytes) => {
             (
                 StatusCode::OK,
                 [
-                    (header::CONTENT_TYPE, "application/pdf".to_owned()),
+                    (header::CONTENT_TYPE, content_type.to_owned()),
                     // Private: these are per-tenant documents behind a short-lived
                     // signature, and a shared cache must never serve one to anyone else.
                     (header::CACHE_CONTROL, "private, max-age=60".to_owned()),

@@ -6,6 +6,9 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 
 ### Added
 
+- `picture_pages` in `typst_compile` and `typst_render` keeps up to 4 pages as PNG pictures too. `typst_link` gives a link to each.
+- Korean text prints, with Noto Sans KR.
+- Japanese text prints in Japanese letter shapes, with Noto Sans JP. Before, it had the Chinese ones.
 - Tamil text prints, with Noto Sans Tamil.
 - `typst_fonts` says which fonts are monospace, and `query` also finds this word and scripts such as `Tamil`.
 
@@ -14,7 +17,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 - `typst_fonts` with a `query` leaves out the scripts that do not match it.
 - `typst_upload_template` says in `note` until when the template is kept, and `typst_link` that links are short-lived.
 - The instructions say how long a link works and a document is kept on this server.
-- `typst_compile` says beforehand that packages are not available, and `typst_fonts` that a Chinese font prints Japanese in Chinese shapes.
+- `typst_compile` says beforehand that packages are not available.
 - After an error in the syntax, a warning says that names and values are only checked once it is right.
 
 ### Fixed

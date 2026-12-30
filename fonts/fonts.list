@@ -21,5 +21,9 @@ ofl/notoserif
 ofl/notosanssc
 ofl/notosansthai
 
+# Japanese and Korean text, in their own letter shapes.
+ofl/notosansjp
+ofl/notosanskr
+
 # Fallback for Tamil text.
 ofl/notosanstamil

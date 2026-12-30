@@ -84,6 +84,10 @@ pub struct RenderArgs {
     /// 1-based pages to return as images, at most 4. Defaults to the first page.
     #[serde(default)]
     pub preview_pages: Option<Vec<usize>>,
+    /// 1-based pages to keep as large PNG pictures too, at most 4, for a person who wants
+    /// a picture instead of the PDF. The answer gives each a `job_id` for `typst_link`.
+    #[serde(default)]
+    pub picture_pages: Option<Vec<usize>>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -112,6 +116,10 @@ pub struct CompileArgs {
     /// 1-based pages to return as images, at most 4. Defaults to the first page.
     #[serde(default)]
     pub preview_pages: Option<Vec<usize>>,
+    /// 1-based pages to keep as large PNG pictures too, at most 4, for a person who wants
+    /// a picture instead of the PDF. The answer gives each a `job_id` for `typst_link`.
+    #[serde(default)]
+    pub picture_pages: Option<Vec<usize>>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -152,7 +160,7 @@ pub struct FontArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct LinkArgs {
-    /// A `job_id` from a previous render.
+    /// The `job_id` of a previous render, or of one of its `pictures`.
     pub job_id: String,
     /// How long the link should stay valid, at least 1. Without it, as long as the server
     /// allows, 15 minutes unless it is set up otherwise. Never longer than the document is kept.
@@ -266,6 +274,7 @@ impl TypstMcp {
                 })
                 .collect(),
             preview_pages: clamp_pages(args.preview_pages),
+            picture_pages: clamp_pages(args.picture_pages).unwrap_or_default(),
             ..Default::default()
         };
         let caller = self.caller(&ctx)?;
@@ -282,7 +291,8 @@ impl TypstMcp {
         description = "Compile a Typst document with no template. Use this for one-off \
                        documents, or to try something out before committing it to a template. \
                        Packages (`@preview/...`) are not available: draw a chart with Typst \
-                       shapes or give it as an SVG in `files`. The result is a PDF. \
+                       shapes or give it as an SVG in `files`. The result is a PDF, and with \
+                       `picture_pages` also pictures. \
                        The returned `url` needs the caller's token; for a link a person can \
                        open, pass job_id to typst_link.",
         annotations(
@@ -315,6 +325,7 @@ impl TypstMcp {
             data: args.data,
             inputs: args.inputs,
             preview_pages: clamp_pages(args.preview_pages),
+            picture_pages: clamp_pages(args.picture_pages).unwrap_or_default(),
             ..Default::default()
         };
         let caller = self.caller(&ctx)?;
@@ -471,8 +482,10 @@ impl TypstMcp {
         description = "List the font families installed on this server. A render warns about \
                        an unavailable family and uses another one; this lists the ones that \
                        work, with their weights and whether they are monospace, and for scripts beyond Latin which families have them. An \
-                       empty list there means that no font can print it. A Chinese font under \
-                       Japanese prints the signs in their Chinese shapes.",
+                       empty list there means that no font can print it. Chinese, Japanese and \
+                       Korean share signs whose shapes differ: a document with more than one \
+                       of them names the font for each part, such as \
+                       `#text(font: \"Noto Sans JP\")[..]`.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -580,6 +593,21 @@ impl TypstMcp {
                     diagnostic_count: result.diagnostics.len(),
                 }
                 .emit();
+                // Each has an id of its own, which a link shows.
+                for picture in &result.pictures {
+                    crate::audit::AuditEvent {
+                        tenant_fp,
+                        operation,
+                        job_id: Some(&picture.job_id),
+                        template: template.as_deref(),
+                        bytes: picture.bytes,
+                        pages: 1,
+                        duration_ms: started.elapsed().as_millis(),
+                        outcome: "success",
+                        diagnostic_count: 0,
+                    }
+                    .emit();
+                }
                 let shown: Vec<usize> = result.previews.iter().map(|p| p.page).collect();
                 let mut answer = serde_json::json!({
                     "job_id": result.job_id,
@@ -594,6 +622,9 @@ impl TypstMcp {
                 });
                 if let Some(values) = result.values {
                     answer["values"] = values;
+                }
+                if !result.pictures.is_empty() {
+                    answer["pictures"] = serde_json::json!(result.pictures);
                 }
                 let mut blocks = vec![ContentBlock::json(answer)?];
                 // The point of the whole tool: the model sees the page it produced.

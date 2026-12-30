@@ -39,10 +39,11 @@ reaches anyone else.
 
 All three take `language`: `en` (the default) or `de` for German dates and labels.
 
-**Fonts.** Latin, Greek, Cyrillic, Chinese (Noto Sans SC), Thai (Noto Sans Thai) and Tamil (Noto Sans Tamil) text
+**Fonts.** Latin, Greek, Cyrillic, Chinese (Noto Sans SC), Japanese (Noto Sans JP), Korean (Noto Sans KR), Thai (Noto Sans Thai) and Tamil (Noto Sans Tamil) text
 prints with the fonts in the image. Arabic
-prints in a plain fixed-width font. A render warns about characters no font has, such as
-Korean or emoji. Text inside an SVG image is not checked, and Chinese prints very thin there.
+prints in a plain fixed-width font. Chinese, Japanese and Korean share letters that look different: the text of the document decides
+which font comes first, and a template that is always in one of these languages names its font. A render warns about characters no font has, such as
+emoji. Text inside an SVG image is not checked, and Chinese prints very thin there.
 
 A deployment can add its own templates from a second directory that only allowlisted
 tenants can list or render (`TYPST_MCP_PRIVATE_TEMPLATE_DIR` with

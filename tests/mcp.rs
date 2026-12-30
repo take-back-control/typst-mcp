@@ -1137,6 +1137,58 @@ async fn a_result_says_which_pages_it_shows_and_who_can_open_the_url() {
 }
 
 #[tokio::test]
+async fn a_page_can_be_handed_over_as_a_picture() {
+    let server = TestServer::start().await;
+    let arguments = serde_json::json!({
+        "source": "a #pagebreak() b", "picture_pages": [2, 2, 9, 0], "preview_pages": [1]
+    });
+    let result = call_tool(&server, "typst_compile", arguments).await;
+    let answer = json_content_of(&result);
+    assert_eq!(images_in(&result).len(), 1, "the large picture stays out");
+    let pictures = answer["pictures"].as_array().expect("pictures");
+    assert_eq!(pictures.len(), 1, "{answer}");
+    assert_eq!(pictures[0]["page"], 2);
+    assert_eq!(pictures[0]["pixels"], "1414 × 2000");
+    assert_ne!(pictures[0]["job_id"], answer["job_id"]);
+
+    let link = serde_json::json!({ "job_id": pictures[0]["job_id"] });
+    let link = json_content_of(&call_tool(&server, "typst_link", link).await);
+    let url = link["url"].as_str().expect("url");
+    assert!(url.contains("/page-2.png?"), "{url}");
+    let fetch = async |url: &str| {
+        let path = &url[url.find("/files/").expect("path")..];
+        reqwest::get(format!("{}{path}", server.base))
+            .await
+            .expect("fetch")
+    };
+    let picture = fetch(url).await;
+    assert_eq!(picture.headers()["content-type"], "image/png");
+    assert!(picture.bytes().await.expect("body").starts_with(b"\x89PNG"));
+
+    // The link to the picture must not open the whole document.
+    let document = answer["job_id"].as_str().expect("id");
+    let picture = pictures[0]["job_id"].as_str().expect("id");
+    let other = url
+        .replace(picture, document)
+        .replace("page-2.png", "doc.pdf");
+    assert_eq!(fetch(&other).await.status(), 404);
+}
+
+/// The caller gets only the error, so a document that stayed would fill the store unseen.
+#[tokio::test]
+async fn a_picture_that_does_not_fit_leaves_nothing_behind() {
+    let server = TestServer::start_with(&[("MAX_TENANT_ENTRIES", "2")]).await;
+    let arguments = serde_json::json!({
+        "source": "a #pagebreak() b", "picture_pages": [1, 2]
+    });
+    let refused = call_tool(&server, "typst_compile", arguments).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    let one = serde_json::json!({ "source": "a", "picture_pages": [1] });
+    let made = call_tool(&server, "typst_compile", one).await;
+    assert_ne!(made["isError"], true, "{made}");
+}
+
+#[tokio::test]
 async fn a_link_says_when_it_ends_and_that_it_is_shorter_than_asked() {
     let server = TestServer::start().await;
     let made = call_tool(

@@ -1,5 +1,6 @@
 //! Font discovery.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use typst::utils::LazyHash;
@@ -19,6 +20,11 @@ pub struct FontFamily {
     pub styles: String,
 }
 
+/// Used for East Asian letters unless the text is clearly Japanese or Korean.
+const CHINESE_FAMILY: &str = "Noto Sans SC";
+/// The first letter of Japanese, below all Chinese and Korean ones.
+const EAST_ASIAN: char = '\u{3041}';
+
 /// The fonts available to a compile: Typst's embedded defaults plus any scanned dirs.
 pub struct FontLibrary {
     store: FontStore,
@@ -37,10 +43,23 @@ impl FontLibrary {
     /// Directories are scanned in order, and a missing directory is not an error —
     /// the same binary runs in a container with baked fonts and on a laptop without.
     pub fn new<P: AsRef<Path>>(dirs: &[P]) -> Self {
+        Self::for_text(dirs, &[""])
+    }
+
+    /// The same fonts, in the order that suits the first of `texts` that shows its language: where a document names no font
+    /// that has a letter, Typst takes the first of several equally good ones. Chinese,
+    /// Japanese and Korean share letters whose shapes differ.
+    pub fn for_text<P: AsRef<Path>, S: AsRef<str>>(dirs: &[P], texts: &[S]) -> Self {
         let mut store = FontStore::new();
         store.extend(fonts::embedded());
         for dir in dirs {
-            store.extend(fonts::scan(dir.as_ref()));
+            let mut found: Vec<_> = fonts::scan(dir.as_ref()).collect();
+            let first = east_asian_family(&found, texts);
+            found.sort_by(|(a, left), (b, right)| {
+                let later = |info: &FontInfo| info.family != first;
+                (later(left), &a.path, a.index).cmp(&(later(right), &b.path, b.index))
+            });
+            store.extend(found);
         }
         Self { store }
     }
@@ -121,6 +140,31 @@ impl FontLibrary {
             .next()
             .is_some()
     }
+}
+
+/// The family for the East Asian letters of the first of `texts` that shows its language.
+/// Kana means Japanese and Hangul Korean, unless the text also has a letter that font
+/// lacks, as beside Chinese.
+fn east_asian_family<T, S: AsRef<str>>(found: &[(T, FontInfo)], texts: &[S]) -> &'static str {
+    for text in texts {
+        // Each letter once: a data file can have millions.
+        let letters: BTreeSet<char> = text.as_ref().chars().filter(|c| *c >= EAST_ASIAN).collect();
+        let family = if letters.range('\u{3041}'..='\u{30fa}').next().is_some() {
+            "Noto Sans JP"
+        } else if letters.range('\u{ac00}'..='\u{d7a3}').next().is_some() {
+            "Noto Sans KR"
+        } else {
+            continue;
+        };
+        let complete = found.iter().any(|(_, info)| {
+            info.family == family
+                && letters
+                    .range(EAST_ASIAN..='\u{9fff}')
+                    .all(|c| info.coverage.contains(*c as u32))
+        });
+        return if complete { family } else { CHINESE_FAMILY };
+    }
+    CHINESE_FAMILY
 }
 
 fn styles(infos: &[&FontInfo]) -> String {

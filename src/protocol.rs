@@ -61,6 +61,8 @@ pub struct JobLimits {
     pub preview_pages: Vec<usize>,
     pub preview_scale_millis: u32,
     pub preview_max_px: u32,
+    #[serde(default)]
+    pub picture_pages: Vec<usize>,
     /// `RLIMIT_AS` for the worker process, in bytes.
     pub memory_bytes: u64,
     /// `RLIMIT_CPU` for the worker process, in seconds.
@@ -77,6 +79,7 @@ impl Default for JobLimits {
             // JSON identically on every platform, and this frame must be stable.
             preview_scale_millis: 1000,
             preview_max_px: 2000,
+            picture_pages: vec![],
             memory_bytes: 512 * 1024 * 1024,
             cpu_seconds: 60,
         }
@@ -103,6 +106,8 @@ pub enum JobResult {
         #[serde(default)]
         values: Option<String>,
         previews: Vec<JobPreview>,
+        #[serde(default)]
+        pictures: Vec<JobPreview>,
         diagnostics: Vec<Diagnostic>,
     },
     Failed {
@@ -216,6 +221,7 @@ mod tests {
                 width: 800,
                 height: 600,
             }],
+            pictures: vec![],
             diagnostics: vec![],
         };
         let mut buf = Vec::new();

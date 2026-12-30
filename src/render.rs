@@ -15,7 +15,7 @@ use crate::bundle::{Bundle, BundleError, BundleFile, MAX_FILES};
 use crate::config::Config;
 use crate::diagnostics::Diagnostic;
 use crate::error::ApiError;
-use crate::job_io::{PDF_NAME, PreparedJob};
+use crate::job_io::{JobOutputPreview, PDF_NAME, PreparedJob, preview_filename};
 use crate::metrics::Metrics;
 use crate::principal::TenantId;
 use crate::protocol::{JobLimits, JobResult};
@@ -69,6 +69,9 @@ pub struct RenderRequest {
     /// 1-based pages to rasterise. `None` means page 1. Ignored by the REST API.
     #[serde(default)]
     pub preview_pages: Option<Vec<usize>>,
+    /// 1-based pages to store as pictures too. The REST API does not have it.
+    #[serde(skip)]
+    pub picture_pages: Vec<usize>,
 }
 
 /// One caller-supplied text file.
@@ -92,8 +95,23 @@ pub struct RenderResult {
     pub expires_at: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<Diagnostic>,
+    /// Stored beside the document, each with an id of its own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<StoredPicture>,
     #[serde(skip)]
     pub previews: Vec<RenderedPreview>,
+}
+
+/// A page stored as a PNG. Its own id keeps a link to it from opening the document.
+#[derive(Debug, Clone, Serialize)]
+pub struct StoredPicture {
+    pub page: usize,
+    pub job_id: String,
+    /// Such as `1414 × 2000`.
+    pub pixels: String,
+    /// For the audit only.
+    #[serde(skip)]
+    pub bytes: usize,
 }
 
 /// A rasterised page.
@@ -114,6 +132,7 @@ pub struct CompiledDocument {
     pub diagnostics: Vec<Diagnostic>,
     pub pdf: Vec<u8>,
     pub previews: Vec<RenderedPreview>,
+    pub pictures: Vec<RenderedPreview>,
 }
 
 /// The stable identity and lifetime of an uploaded template.
@@ -279,22 +298,24 @@ impl RenderService {
                 page_size,
                 values,
                 previews,
+                pictures,
                 mut diagnostics,
             } => {
                 source_map.apply(&mut diagnostics);
                 let outputs = prepared
-                    .read_outputs(&previews)
+                    .read_outputs(&previews, &pictures)
                     .map_err(RenderError::Workspace)?;
-                let previews = outputs
-                    .previews
-                    .into_iter()
-                    .map(|preview| RenderedPreview {
-                        page: preview.page,
-                        width: preview.width,
-                        height: preview.height,
-                        png: preview.png,
-                    })
-                    .collect();
+                let rendered = |pages: Vec<JobOutputPreview>| {
+                    pages
+                        .into_iter()
+                        .map(|page| RenderedPreview {
+                            page: page.page,
+                            width: page.width,
+                            height: page.height,
+                            png: page.png,
+                        })
+                        .collect()
+                };
 
                 Ok(CompiledDocument {
                     pages,
@@ -302,7 +323,8 @@ impl RenderService {
                     values: values.and_then(|json| serde_json::from_str(&json).ok()),
                     diagnostics,
                     pdf: outputs.pdf,
-                    previews,
+                    previews: rendered(outputs.previews),
+                    pictures: rendered(outputs.pictures),
                 })
             }
             JobResult::BadSchema { message } => Err(TemplateError::BadSchema {
@@ -604,7 +626,13 @@ impl RenderService {
         let mut preview_pages = request.preview_pages.clone().unwrap_or_else(|| vec![1]);
         let mut seen = HashSet::new();
         preview_pages.retain(|page| seen.insert(*page));
-        self.limits(preview_pages)
+        let mut picture_pages = request.picture_pages.clone();
+        seen.clear();
+        picture_pages.retain(|page| seen.insert(*page));
+        JobLimits {
+            picture_pages,
+            ..self.limits(preview_pages)
+        }
     }
 
     fn limits(&self, preview_pages: Vec<usize>) -> JobLimits {
@@ -614,6 +642,7 @@ impl RenderService {
             preview_pages,
             preview_scale_millis: 1000,
             preview_max_px: self.config.preview_max_px,
+            picture_pages: vec![],
             memory_bytes: self.config.worker_memory_bytes,
             cpu_seconds: cpu_seconds(self.config.compile_timeout),
         }
@@ -629,6 +658,7 @@ impl RenderService {
             diagnostics,
             pdf,
             previews,
+            pictures,
         }: CompiledDocument,
     ) -> Result<RenderResult, RenderError> {
         let entry = self.store.put(
@@ -638,6 +668,30 @@ impl RenderService {
             &pdf,
             Meta::new(DOCUMENT_NAME, "application/pdf"),
         )?;
+        let mut kept = vec![entry.id.clone()];
+        let pictures = pictures
+            .into_iter()
+            .map(|picture| {
+                let name = preview_filename(picture.page);
+                let meta = Meta::new(&name, "image/png");
+                let stored = self
+                    .store
+                    .put(tenant, Kind::Output, &name, &picture.png, meta)?;
+                kept.push(stored.id.clone());
+                Ok(StoredPicture {
+                    page: picture.page,
+                    job_id: stored.id,
+                    pixels: format!("{} × {}", picture.width, picture.height),
+                    bytes: picture.png.len(),
+                })
+            })
+            .collect::<Result<Vec<_>, StoreError>>()
+            .inspect_err(|_| {
+                // The caller gets only the error, and could never name what stayed.
+                for id in &kept {
+                    let _ = self.store.delete(tenant, Kind::Output, id);
+                }
+            })?;
 
         Ok(RenderResult {
             url: self
@@ -650,6 +704,7 @@ impl RenderService {
             bytes: pdf.len(),
             expires_at: entry.expires_at,
             diagnostics,
+            pictures,
             previews,
         })
     }
@@ -673,8 +728,9 @@ impl RenderService {
         let (signature, expires_at) =
             self.signer
                 .sign_for(tenant, &entry.id, ttl, entry.expires_at);
+        let name = entry.filename.as_deref().unwrap_or(DOCUMENT_NAME);
         let url = self.config.url(&format!(
-            "files/{tenant}/{}/{DOCUMENT_NAME}?exp={expires_at}&sig={signature}",
+            "files/{tenant}/{}/{name}?exp={expires_at}&sig={signature}",
             entry.id
         ));
         Ok((url, expires_at, entry.expires_at))

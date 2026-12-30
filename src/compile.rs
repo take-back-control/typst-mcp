@@ -27,6 +27,9 @@ use crate::world::{BundleWorld, WorldError, utc_today};
 /// leak steadily without it, and the call is free.
 const COMEMO_RETAIN: usize = 10;
 
+/// Pixels per point of a picture for a person, before clamping: 216 dpi.
+const PICTURE_SCALE: f32 = 3.0;
+
 /// Knobs the caller controls, all of them bounded.
 #[derive(Debug, Clone)]
 pub struct CompileOptions {
@@ -38,6 +41,8 @@ pub struct CompileOptions {
     pub preview_scale: f32,
     /// Longest edge any preview may have, in pixels.
     pub preview_max_px: u32,
+    /// 1-based page numbers to rasterise at a size fit to hand to a person.
+    pub picture_pages: Vec<usize>,
     /// Fixed date for `datetime.today()`. `None` uses the real UTC date.
     pub today: Option<Datetime>,
 }
@@ -49,6 +54,7 @@ impl Default for CompileOptions {
             preview_pages: vec![1],
             preview_scale: 1.0,
             preview_max_px: 2000,
+            picture_pages: vec![],
             today: None,
         }
     }
@@ -75,6 +81,8 @@ pub struct CompileOutput {
     /// JSON, see [`values`].
     pub values: Option<String>,
     pub previews: Vec<Preview>,
+    /// Larger than the previews, for a person.
+    pub pictures: Vec<Preview>,
     /// Warnings. A successful compile can still have plenty.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -221,12 +229,13 @@ fn compile_in(world: &BundleWorld, opts: &CompileOptions) -> Result<CompileOutpu
     // survive that: `.extend(warnings)` on the single error path is what guarantees it.
     export(&document, world, opts)
         .map_err(|err| err.extend(warnings.clone()))
-        .map(|(pdf, pages, previews)| CompileOutput {
+        .map(|(pdf, pages, [previews, pictures])| CompileOutput {
             pdf,
             pages,
             page_size: page_size(&document),
             values,
             previews,
+            pictures,
             diagnostics: warnings,
         })
 }
@@ -341,12 +350,15 @@ fn page_size(document: &PagedDocument) -> String {
     sizes.join(", ")
 }
 
-/// Everything after a successful layout: cap, PDF, previews.
+/// The PDF, its pages, and the previews and pictures of them.
+type Exported = (Vec<u8>, usize, [Vec<Preview>; 2]);
+
+/// Everything after a successful layout: cap, PDF, previews, pictures.
 fn export(
     document: &PagedDocument,
     world: &BundleWorld,
     opts: &CompileOptions,
-) -> Result<(Vec<u8>, usize, Vec<Preview>), CompileError> {
+) -> Result<Exported, CompileError> {
     let pages = document.pages().len();
     if pages > opts.max_pages {
         return Err(CompileError::new(CompileErrorKind::TooManyPages {
@@ -371,17 +383,21 @@ fn export(
         )
     })?;
 
-    let previews = render_previews(document, opts)?;
-    Ok((pdf, pages, previews))
+    let max_px = opts.preview_max_px;
+    let previews = rasterise(document, &opts.preview_pages, opts.preview_scale, max_px)?;
+    let pictures = rasterise(document, &opts.picture_pages, PICTURE_SCALE, max_px)?;
+    Ok((pdf, pages, [previews, pictures]))
 }
 
-fn render_previews(
+fn rasterise(
     document: &PagedDocument,
-    opts: &CompileOptions,
+    pages: &[usize],
+    scale: f32,
+    max_px: u32,
 ) -> Result<Vec<Preview>, CompileError> {
-    let mut previews = Vec::with_capacity(opts.preview_pages.len());
+    let mut previews = Vec::with_capacity(pages.len());
 
-    for &number in &opts.preview_pages {
+    for &number in pages {
         // The caller cannot know the page count beforehand, so a missing page is skipped.
         let Some(page) = number
             .checked_sub(1)
@@ -392,7 +408,7 @@ fn render_previews(
 
         let size = page.frame.size();
         let (width_pt, height_pt) = (size.x.to_pt() as f32, size.y.to_pt() as f32);
-        let scale = clamp_scale(opts.preview_scale, width_pt, height_pt, opts.preview_max_px);
+        let scale = clamp_scale(scale, width_pt, height_pt, max_px);
 
         // Predict what typst-render will allocate and refuse it here if it is out of
         // budget. `typst_render::render` ends in `Pixmap::new(w, h).unwrap()`, so a
@@ -405,15 +421,15 @@ fn render_previews(
                 page: number,
                 width_pt,
                 height_pt,
-                max_px: opts.preview_max_px,
+                max_px,
             })
         })?;
-        if px_w > opts.preview_max_px || px_h > opts.preview_max_px {
+        if px_w > max_px || px_h > max_px {
             return Err(CompileError::new(CompileErrorKind::PageTooLarge {
                 page: number,
                 width_pt,
                 height_pt,
-                max_px: opts.preview_max_px,
+                max_px,
             }));
         }
 

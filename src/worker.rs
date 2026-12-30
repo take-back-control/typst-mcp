@@ -17,12 +17,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::bundle::{Bundle, BundleFile, FileContent};
-use crate::compile::{CompileOptions, compile};
+use crate::compile::{CompileOptions, Preview, compile};
 use crate::diagnostics;
 use crate::fonts::FontLibrary;
-use crate::job_io::{PDF_NAME, preview_filename};
+use crate::job_io::{PDF_NAME, picture_filename, preview_filename};
 use crate::protocol::{Job, JobFileKind, JobPreview, JobResult, read_frame, write_frame};
-use crate::templates::{GENERATED_SCHEMA, TemplateError, check_schema};
+use crate::templates::{
+    GENERATED_BODY, GENERATED_MAIN, GENERATED_SCHEMA, TemplateError, check_schema,
+};
 
 /// Read one job, compile it, write one result. Returns the process exit code.
 ///
@@ -103,12 +105,13 @@ fn execute(job: &Job) -> JobResult {
         }
     }
 
-    let fonts = Arc::new(FontLibrary::new(&job.font_dirs));
+    let fonts = Arc::new(FontLibrary::for_text(&job.font_dirs, &texts(job, &bundle)));
     let options = CompileOptions {
         max_pages: job.limits.max_pages,
         preview_pages: job.limits.preview_pages.clone(),
         preview_scale: job.limits.preview_scale_millis as f32 / 1000.0,
         preview_max_px: job.limits.preview_max_px,
+        picture_pages: job.limits.picture_pages.clone(),
         today: None,
     };
 
@@ -117,25 +120,20 @@ fn execute(job: &Job) -> JobResult {
             if let Err(err) = std::fs::write(job.output_dir.join(PDF_NAME), &out.pdf) {
                 return unwritten("PDF", &err);
             }
-            let mut previews = Vec::with_capacity(out.previews.len());
-            for preview in out.previews {
-                if let Err(err) = std::fs::write(
-                    job.output_dir.join(preview_filename(preview.page)),
-                    &preview.png,
-                ) {
-                    return unwritten("preview", &err);
-                }
-                previews.push(JobPreview {
-                    page: preview.page,
-                    width: preview.width,
-                    height: preview.height,
-                });
-            }
+            let written = (
+                write_pages(job, &out.previews, preview_filename),
+                write_pages(job, &out.pictures, picture_filename),
+            );
+            let (previews, pictures) = match written {
+                (Ok(previews), Ok(pictures)) => (previews, pictures),
+                (Err(err), _) | (_, Err(err)) => return unwritten("preview", &err),
+            };
             JobResult::Ok {
                 pages: out.pages,
                 page_size: out.page_size,
                 values: out.values,
                 previews,
+                pictures,
                 diagnostics: diagnostics::cap(out.diagnostics),
             }
         }
@@ -144,6 +142,42 @@ fn execute(job: &Job) -> JobResult {
             diagnostics: diagnostics::cap(err.diagnostics()),
         },
     }
+}
+
+/// What the caller wrote, and then everything. In a template the two differ: its code can
+/// hold labels in languages that this document does not use.
+fn texts(job: &Job, bundle: &Bundle) -> [String; 2] {
+    let text = |own: bool| {
+        let files = bundle.files().filter_map(|(path, content)| match content {
+            FileContent::Text(text) if !own || [GENERATED_BODY, "data.json"].contains(&path) => {
+                Some(text.as_str())
+            }
+            _ => None,
+        });
+        files
+            .chain(job.inputs.values().map(String::as_str))
+            .collect()
+    };
+    [text(job.main == GENERATED_MAIN), text(false)]
+}
+
+/// Write rasterised pages under the names the parent expects.
+fn write_pages(
+    job: &Job,
+    pages: &[Preview],
+    filename: fn(usize) -> String,
+) -> std::io::Result<Vec<JobPreview>> {
+    pages
+        .iter()
+        .map(|page| {
+            std::fs::write(job.output_dir.join(filename(page.page)), &page.png)?;
+            Ok(JobPreview {
+                page: page.page,
+                width: page.width,
+                height: page.height,
+            })
+        })
+        .collect()
 }
 
 fn internal(message: String) -> JobResult {
@@ -228,5 +262,37 @@ mod tests {
         std::fs::remove_file(&prepared.job().files[0].source).expect("remove staged input");
 
         assert_eq!(execute(prepared.job()), JobResult::Internal);
+    }
+
+    #[test]
+    fn the_letters_of_a_document_come_from_its_text_and_not_from_the_labels_of_the_template() {
+        let first = |main: &str, inputs: &[(&str, &str)]| {
+            let root = tempfile::tempdir().expect("root");
+            let files = vec![
+                BundleFile::text(main, "#let label = (de: \"Telefon\", zh: \"电话\")"),
+                BundleFile::text("data.json", "{\"to\":\"佐藤さんへ\"}"),
+            ];
+            let inputs = inputs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect();
+            let bundle = Bundle::new(main, files, inputs, 1024).expect("bundle");
+            let job = PreparedJob::stage(root.path(), &bundle, vec![], JobLimits::default())
+                .expect("stage");
+            let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts");
+            let fonts = FontLibrary::for_text(&[fonts], &texts(job.job(), &bundle));
+            let mut index = 0;
+            while let Some(info) = fonts.book().info(index) {
+                if info.family.starts_with("Noto Sans ") && info.coverage.contains('国' as u32) {
+                    return info.family.clone();
+                }
+                index += 1;
+            }
+            panic!("no East Asian font")
+        };
+        assert_eq!(first(GENERATED_MAIN, &[]), "Noto Sans JP");
+        // Without a template all of it is the caller's.
+        assert_eq!(first("main.typ", &[]), "Noto Sans SC");
+        assert_eq!(first(GENERATED_MAIN, &[("note", "电话")]), "Noto Sans SC");
     }
 }

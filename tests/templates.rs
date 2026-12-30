@@ -110,6 +110,8 @@ fn the_baked_font_families_are_available() {
         "Noto Sans",
         "Noto Serif",
         "Noto Sans SC",
+        "Noto Sans JP",
+        "Noto Sans KR",
         "Noto Sans Thai",
     ] {
         assert!(
@@ -362,7 +364,7 @@ fn german_documentation_has_german_labels() {
 }
 
 #[test]
-fn chinese_and_thai_text_prints_and_other_missing_scripts_are_named() {
+fn east_asian_and_thai_text_prints_and_other_missing_scripts_are_named() {
     let set = templates();
     let diagnostics = |body: &str| {
         let data = serde_json::json!({ "sender": "Tan Mei Ling", "recipient": ["陈伟明先生"] });
@@ -375,9 +377,9 @@ fn chinese_and_thai_text_prints_and_other_missing_scripts_are_named() {
             .expect("compiles")
             .diagnostics
     };
-    assert_eq!(diagnostics("尊敬的 *陈先生*：您好。 สวัสดีครับ"), vec![]);
-    let found = diagnostics("안녕 😀");
-    assert!(found[0].message.ends_with(": 안녕😀"), "{found:?}");
+    assert_eq!(diagnostics("尊敬的 *陈先生*：您好。 สวัสดีครับ 안녕"), vec![]);
+    let found = diagnostics("কখ 😀");
+    assert!(found[0].message.ends_with(": কখ😀"), "{found:?}");
 }
 
 #[test]
@@ -698,5 +700,39 @@ fn a_missing_private_mount_refuses_to_start() {
             .visible(&tenant("0123456789abcdef"))
             .iter()
             .all(|t| BTreeSet::from(["documentation", "invoice", "letter"]).contains(t.name()))
+    );
+}
+
+/// The fonts a PDF embeds, for one line of text in the default font.
+fn fonts_in(text: &str) -> Vec<&'static str> {
+    let bundle = Bundle::new(
+        "main.typ",
+        vec![BundleFile::text("main.typ", text)],
+        BTreeMap::new(),
+        1 << 20,
+    )
+    .expect("bundle");
+    let fonts = Arc::new(FontLibrary::for_text(&[repo("fonts")], &[text]));
+    let options = CompileOptions {
+        preview_pages: vec![],
+        ..Default::default()
+    };
+    let out = compile(&bundle, fonts, &options).expect("compiles");
+    ["NotoSansSC", "NotoSansJP", "NotoSansKR"]
+        .into_iter()
+        .filter(|name| contains(&out.pdf, name))
+        .collect()
+}
+
+#[test]
+fn each_east_asian_language_gets_its_own_letter_shapes() {
+    assert_eq!(fonts_in("我们直接写国家的名字"), ["NotoSansSC"]);
+    assert_eq!(fonts_in("佐藤さんへ、直接ご連絡ください"), ["NotoSansJP"]);
+    assert_eq!(fonts_in("새해 복 많이 받으세요 大韓民國"), ["NotoSansKR"]);
+    // Kana beside Chinese: the font that has most of it, not a mix within a word.
+    assert_eq!(fonts_in("我们写日本语 ありがとう"), ["NotoSansSC"]);
+    assert_eq!(
+        fonts_in("我们 #text(font: \"Noto Sans JP\")[直接ありがとう]"),
+        ["NotoSansSC", "NotoSansJP"]
     );
 }
