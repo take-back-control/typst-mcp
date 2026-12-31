@@ -254,11 +254,11 @@ fn has_own_shapes(language: &&str) -> bool {
 }
 
 /// The language in the data of the caller, as in `"language": "ja"`. A word says nothing: a
-/// list of skills has `"language": "English"`.
+/// list of skills has `"language": "English"` or `"SQL"`.
 fn named_language(data: &str) -> Option<&str> {
     let is_code = |language: &&str| {
         let main = language.split(['-', '_']).next().unwrap_or_default();
-        (2..=3).contains(&main.len()) && main.bytes().all(|c| c.is_ascii_alphabetic())
+        (2..=3).contains(&main.len()) && main.bytes().all(|c| c.is_ascii_lowercase())
     };
     let named = || {
         ["\"language\"", "\"lang\""]
@@ -307,8 +307,9 @@ fn set_language(source: &str) -> Option<&str> {
         }
     }
     // A document in English that has a word in Japanese is still in English.
-    let mut found = if set.is_empty() { handed } else { set };
-    found.retain(has_own_shapes);
+    set.retain(has_own_shapes);
+    handed.retain(has_own_shapes);
+    let found = if set.is_empty() { handed } else { set };
     let first = *found.first()?;
     found.iter().all(|other| *other == first).then_some(first)
 }
@@ -427,6 +428,12 @@ mod tests {
         );
         // The caller's choice counts more than the default of a template.
         assert_eq!(named_language("{\"language\":\"en\"}"), Some("en"));
+        assert_eq!(
+            named_language("{\"skills\":[{\"language\":\"SQL\"}]}"),
+            None
+        );
+        let part = "#show: report.with(lang: \"ja\")\n#[#set text(lang: \"en\") Abstract]";
+        assert_eq!(set(part), Some("ja"));
         assert_eq!(set("#set text(lang: language)"), None);
         assert_eq!(set("#set text(lang: \"ja\""), None);
         assert_eq!(
