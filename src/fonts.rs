@@ -253,22 +253,28 @@ fn has_own_shapes(language: &&str) -> bool {
         .any(|code| main.eq_ignore_ascii_case(code))
 }
 
+/// Whether `text` ends inside of one of these brackets.
+fn is_open(text: &str, opening: &[char], closing: &[char]) -> bool {
+    text.matches(opening).count() > text.matches(closing).count()
+}
+
 /// The language in the data of the caller, as in `"language": "ja"`. A word says nothing: a
-/// list of skills has `"language": "English"` or `"SQL"`.
+/// list of skills has `"language": "English"`, or `"sql"`, which looks like a code.
 fn named_language(data: &str) -> Option<&str> {
     let is_code = |language: &&str| {
         let main = language.split(['-', '_']).next().unwrap_or_default();
-        (2..=3).contains(&main.len()) && main.bytes().all(|c| c.is_ascii_lowercase())
+        (2..=3).contains(&main.len()) && main.bytes().all(|c| c.is_ascii_alphabetic())
     };
-    let named = || {
+    let named = |in_lists: bool| {
         ["\"language\"", "\"lang\""]
             .iter()
-            .flat_map(|key| data.split(key).skip(1))
-            .filter_map(quoted)
+            .flat_map(|key| data.match_indices(key))
+            .filter(move |(at, _)| in_lists || !is_open(&data[..*at], &['['], &[']']))
+            .filter_map(|(at, key)| quoted(&data[at + key.len()..]))
     };
-    named()
+    named(true)
         .find(has_own_shapes)
-        .or_else(|| named().find(is_code))
+        .or_else(|| named(false).find(is_code))
 }
 
 /// The language that `#set text(lang: "ja")` sets, if the document sets only one. Without such a
@@ -292,7 +298,9 @@ fn set_language(source: &str) -> Option<&str> {
     let first = calls.first().map_or(source.len(), |call| call.0);
     let (mut set, mut handed) = (Vec::new(), Vec::new());
     handed.extend(languages(&source[..first]));
-    for (i, &(_, from, is_rule)) in calls.iter().enumerate() {
+    // Whether the whole document has another language.
+    let mut other = false;
+    for (i, &(at, from, is_rule)) in calls.iter().enumerate() {
         let part = &source[from..calls.get(i + 1).map_or(source.len(), |next| next.0)];
         let mut open = 1;
         let end = part.find(|c| {
@@ -302,6 +310,8 @@ fn set_language(source: &str) -> Option<&str> {
         if let Some(end) = end {
             if is_rule {
                 set.extend(languages(&part[..end]));
+                other |= !is_open(&source[..at], &['[', '{'], &[']', '}'])
+                    && languages(&part[..end]).any(|language| !has_own_shapes(&language));
             }
             handed.extend(languages(&part[end..]));
         }
@@ -309,6 +319,9 @@ fn set_language(source: &str) -> Option<&str> {
     // A document in English that has a word in Japanese is still in English.
     set.retain(has_own_shapes);
     handed.retain(has_own_shapes);
+    if set.is_empty() && other {
+        return None;
+    }
     let found = if set.is_empty() { handed } else { set };
     let first = *found.first()?;
     found.iter().all(|other| *other == first).then_some(first)
@@ -434,6 +447,17 @@ mod tests {
         );
         let part = "#show: report.with(lang: \"ja\")\n#[#set text(lang: \"en\") Abstract]";
         assert_eq!(set(part), Some("ja"));
+        let english = "#set text(lang: \"en\")\n";
+        for one in [
+            "#let jp(body, lang: \"ja\") = body",
+            "#term(lang: \"ja\")[x]",
+        ] {
+            let source = format!("{english}{one}");
+            assert_eq!(set_language(&source), None, "{one}");
+        }
+        assert_eq!(named_language("{\"language\":\"EN\"}"), Some("EN"));
+        let skill = "{\"skills\":[{\"language\":\"sql\"}]}";
+        assert_eq!(named_language(skill), None);
         assert_eq!(set("#set text(lang: language)"), None);
         assert_eq!(set("#set text(lang: \"ja\""), None);
         assert_eq!(
