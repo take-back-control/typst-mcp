@@ -16,7 +16,7 @@
     "buyer": { "type": "string", "minLength": 1, "maxLength": 120 },
     "buyer_address": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "maxItems": 6 },
     "buyer_reference": { "type": "string", "maxLength": 80, "description": "The buyer's purchase order or reference." },
-    "tax_rate": { "type": "number", "minimum": 0, "maximum": 100, "default": 0, "description": "Default tax rate in percent for items without their own." },
+    "tax_rate": { "type": "number", "minimum": 0, "maximum": 100, "default": 0, "description": "Default tax rate in percent for items without their own. With 0 here and no rate in an item, the invoice has no tax column." },
     "items": {
       "type": "array",
       "minItems": 1,

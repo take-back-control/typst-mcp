@@ -23,6 +23,7 @@ All notable changes to typst-mcp. Format: [Keep a Changelog](https://keepachange
 - `typst_upload_template` says in `note` until when the template is kept, and `typst_link` that links are short-lived.
 - The instructions say how long a link works and a document is kept on this server.
 - `typst_compile` says beforehand that packages are not available.
+- An invoice without tax has no tax column. Before, it said 0% in every line.
 - After an error in the syntax, a warning says that names and values are only checked once it is right.
 
 ### Fixed

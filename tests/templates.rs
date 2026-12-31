@@ -340,6 +340,21 @@ fn a_german_invoice_has_german_labels_and_numbers() {
 }
 
 #[test]
+fn an_invoice_without_tax_has_no_tax_column() {
+    let mut data = serde_json::json!({
+        "number": "7", "seller": "Mei Tan", "buyer": "Marco Rossi",
+        "items": [{ "description": "Piano lesson", "quantity": 14, "unit_price": 65 }],
+    });
+    let text = printed("invoice", data.clone(), None);
+    assert!(text.contains("910.00"), "{text}");
+    assert!(!text.contains("TAX") && !text.contains('%'), "{text}");
+    // A rate of 0 that an item names itself is a statement, and stays.
+    data["items"][0]["tax_rate"] = serde_json::json!(0);
+    let text = printed("invoice", data, None);
+    assert!(text.contains("TAX") && text.contains("0%"), "{text}");
+}
+
+#[test]
 fn german_documentation_has_german_labels() {
     let data = serde_json::json!({
         "language": "de", "title": "Handbuch", "authors": ["Mei Tan"], "date": "2026-12-28",

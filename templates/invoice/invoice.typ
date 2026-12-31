@@ -179,8 +179,10 @@
   v(9mm)
 
   // ---- Line items ----
+  // Without any tax there is no column for it, unless an item says so itself.
+  let taxed = totals.taxes.len() > 0 or json("data.json").at("items", default: ()).any(item => "tax_rate" in item)
   table(
-    columns: (1fr, auto, auto, auto, auto),
+    columns: (1fr, auto, auto) + if taxed { (auto,) } + (auto,),
     stroke: (x, y) => (bottom: if y == 0 { 0.8pt + invoice-ink } else { 0.4pt + invoice-rule }),
     inset: (x: 6pt, y: 7pt),
     align: (x, y) => if x == 0 { left + top } else { right + top },
@@ -188,7 +190,7 @@
       label(t("Description", "Beschreibung")),
       label(t("Qty", "Menge")),
       label(t("Unit price", "Einzelpreis")),
-      label(t("Tax", "USt.")),
+      ..if taxed { (label(t("Tax", "USt.")),) },
       label(t("Amount", "Betrag")),
     ),
     ..rows
@@ -202,7 +204,7 @@
         },
         [#quantity(r.quantity)#if r.unit != none [ #r.unit]],
         money(r.price, digits: _price-digits(r.price, least: digits)),
-        percent(r.rate),
+        ..if taxed { (percent(r.rate),) },
         money(r.amount),
       ))
       .flatten(),
