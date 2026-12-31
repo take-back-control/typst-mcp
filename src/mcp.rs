@@ -528,7 +528,9 @@ impl TypstMcp {
                        without a credential. Use this to hand a document to a person. The \
                        server limits how long, often to minutes for a link and hours for the \
                        document; the answer says until when. A link \
-                       that has ended can be replaced by a new one while the document is kept.",
+                       that has ended can be replaced by a new one while the document is kept. A \
+                       mail tool that attaches files by URL can take the link too, if it can \
+                       reach this server.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
