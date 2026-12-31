@@ -253,46 +253,62 @@ fn has_own_shapes(language: &&str) -> bool {
         .any(|code| main.eq_ignore_ascii_case(code))
 }
 
-/// The language in the data of the caller, as in `"language": "ja"`. Others say nothing: a
+/// The language in the data of the caller, as in `"language": "ja"`. A word says nothing: a
 /// list of skills has `"language": "English"`.
 fn named_language(data: &str) -> Option<&str> {
-    ["\"language\"", "\"lang\""]
-        .iter()
-        .flat_map(|key| data.split(key).skip(1))
-        .filter_map(quoted)
+    let is_code = |language: &&str| {
+        let main = language.split(['-', '_']).next().unwrap_or_default();
+        (2..=3).contains(&main.len()) && main.bytes().all(|c| c.is_ascii_alphabetic())
+    };
+    let named = || {
+        ["\"language\"", "\"lang\""]
+            .iter()
+            .flat_map(|key| data.split(key).skip(1))
+            .filter_map(quoted)
+    };
+    named()
         .find(has_own_shapes)
+        .or_else(|| named().find(is_code))
 }
 
 /// The language that `#set text(lang: "ja")` sets, if the document sets only one. Without such a
 /// rule the one that it hands to a function, as in `conf.with(lang: "ja")`, but not that of a
-/// single `#text(lang: "ja")[..]`.
+/// single `#text(lang: "ja")[..]` or `text.with(lang: "ja")`.
 fn set_language(source: &str) -> Option<&str> {
     fn languages(text: &str) -> impl Iterator<Item = &str> {
-        text.split("lang")
-            .skip(1)
-            .filter_map(quoted)
-            .filter(has_own_shapes)
+        text.split("lang").skip(1).filter_map(quoted)
     }
+    // Where the arguments of each `text` begin, and whether they count for all that follows.
+    let calls: Vec<(usize, usize, bool)> = source
+        .match_indices("text")
+        .filter_map(|(at, name)| {
+            let (open, rule) = [("(", "set"), (".with(", "show:")]
+                .into_iter()
+                .find(|(open, _)| source[at + name.len()..].starts_with(open))?;
+            let is_rule = source[..at].trim_end().ends_with(rule);
+            Some((at, at + name.len() + open.len(), is_rule))
+        })
+        .collect();
+    let first = calls.first().map_or(source.len(), |call| call.0);
     let (mut set, mut handed) = (Vec::new(), Vec::new());
-    let mut is_rule = None;
-    for part in source.split("text(") {
-        let mut outside = part;
-        if let Some(is_rule) = is_rule {
-            let mut open = 1;
-            let end = part.find(|c| {
-                open += i32::from(c == '(') - i32::from(c == ')');
-                open == 0
-            });
-            let end = end.unwrap_or(part.len());
-            if is_rule && end < part.len() {
+    handed.extend(languages(&source[..first]));
+    for (i, &(_, from, is_rule)) in calls.iter().enumerate() {
+        let part = &source[from..calls.get(i + 1).map_or(source.len(), |next| next.0)];
+        let mut open = 1;
+        let end = part.find(|c| {
+            open += i32::from(c == '(') - i32::from(c == ')');
+            open == 0
+        });
+        if let Some(end) = end {
+            if is_rule {
                 set.extend(languages(&part[..end]));
             }
-            outside = &part[end..];
+            handed.extend(languages(&part[end..]));
         }
-        handed.extend(languages(outside));
-        is_rule = Some(part.trim_end().ends_with("set"));
     }
-    let found = if set.is_empty() { handed } else { set };
+    // A document in English that has a word in Japanese is still in English.
+    let mut found = if set.is_empty() { handed } else { set };
+    found.retain(has_own_shapes);
     let first = *found.first()?;
     found.iter().all(|other| *other == first).then_some(first)
 }
@@ -398,10 +414,19 @@ mod tests {
         ] {
             assert_eq!(set(source), Some("ja"), "{source}");
         }
+        for one_word in [
+            "#set text(lang: \"en\")\n#let jp = text.with(lang: \"ja\")",
+            "#let jp = text.with(lang: \"ja\")\n#jp[x]",
+        ] {
+            assert_eq!(set(one_word), None, "{one_word}");
+        }
+        assert_eq!(set("#show: text.with(lang: \"ko\")"), Some("ko"));
         assert_eq!(
             named_language("{\"skills\":[{\"language\":\"English\"}]}"),
             None
         );
+        // The caller's choice counts more than the default of a template.
+        assert_eq!(named_language("{\"language\":\"en\"}"), Some("en"));
         assert_eq!(set("#set text(lang: language)"), None);
         assert_eq!(set("#set text(lang: \"ja\""), None);
         assert_eq!(
