@@ -245,26 +245,56 @@ fn quoted(text: &str) -> Option<&str> {
     text.strip_prefix('"')?.split('"').next()
 }
 
-/// The language in the data of the caller, as in `"language": "ja"`.
+/// Whether the shapes of Chinese characters depend on this language.
+fn has_own_shapes(language: &&str) -> bool {
+    let main = language.split(['-', '_']).next().unwrap_or_default();
+    ["ja", "ko", "zh"]
+        .iter()
+        .any(|code| main.eq_ignore_ascii_case(code))
+}
+
+/// The language in the data of the caller, as in `"language": "ja"`. Others say nothing: a
+/// list of skills has `"language": "English"`.
 fn named_language(data: &str) -> Option<&str> {
     ["\"language\"", "\"lang\""]
         .iter()
         .flat_map(|key| data.split(key).skip(1))
-        .find_map(quoted)
+        .filter_map(quoted)
+        .find(has_own_shapes)
 }
 
-/// The language that `#set text(lang: "ja")` sets, if the document sets only one.
+/// The language that `#set text(lang: "ja")` sets, if the document sets only one. Without such a
+/// rule the one that it hands to a function, as in `conf.with(lang: "ja")`, but not that of a
+/// single `#text(lang: "ja")[..]`.
 fn set_language(source: &str) -> Option<&str> {
-    let mut languages = source.split("set text(").skip(1).filter_map(|rule| {
-        let mut open = 1;
-        let end = rule.find(|c| {
-            open += i32::from(c == '(') - i32::from(c == ')');
-            open == 0
-        });
-        rule[..end?].split("lang").skip(1).find_map(quoted)
-    });
-    let first = languages.next()?;
-    languages.all(|other| other == first).then_some(first)
+    fn languages(text: &str) -> impl Iterator<Item = &str> {
+        text.split("lang")
+            .skip(1)
+            .filter_map(quoted)
+            .filter(has_own_shapes)
+    }
+    let (mut set, mut handed) = (Vec::new(), Vec::new());
+    let mut is_rule = None;
+    for part in source.split("text(") {
+        let mut outside = part;
+        if let Some(is_rule) = is_rule {
+            let mut open = 1;
+            let end = part.find(|c| {
+                open += i32::from(c == '(') - i32::from(c == ')');
+                open == 0
+            });
+            let end = end.unwrap_or(part.len());
+            if is_rule && end < part.len() {
+                set.extend(languages(&part[..end]));
+            }
+            outside = &part[end..];
+        }
+        handed.extend(languages(outside));
+        is_rule = Some(part.trim_end().ends_with("set"));
+    }
+    let found = if set.is_empty() { handed } else { set };
+    let first = *found.first()?;
+    found.iter().all(|other| *other == first).then_some(first)
 }
 
 fn styles(infos: &[&FontInfo]) -> String {
@@ -358,6 +388,18 @@ mod tests {
         assert_eq!(set("#text(lang: \"ja\")[x]\n#set text(9pt)"), None);
         assert_eq!(
             set("#set text(lang: \"zh\")\n#set text(lang: \"ja\")"),
+            None
+        );
+        // Neither a part in another language nor a function hides it.
+        for source in [
+            "#set text(lang: \"ja\")\n#[#set text(lang: \"en\")\nx]",
+            "#let doc(lang: \"ja\", body) = { set text(lang: lang); body }",
+            "#show: conf.with(lang: \"ja\")\n#text(lang: \"zh\")[x]",
+        ] {
+            assert_eq!(set(source), Some("ja"), "{source}");
+        }
+        assert_eq!(
+            named_language("{\"skills\":[{\"language\":\"English\"}]}"),
             None
         );
         assert_eq!(set("#set text(lang: language)"), None);
